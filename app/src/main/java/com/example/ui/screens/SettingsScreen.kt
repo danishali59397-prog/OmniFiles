@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.data.model.ListDensity
 import com.example.ui.state.OmniUiState
 import com.example.ui.state.OmniViewModel
 import com.example.ui.theme.*
@@ -47,14 +49,31 @@ fun SettingsScreen(
         contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp)
     ) {
         item {
-            Text("Settings", style = MaterialTheme.typography.headlineSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { vm.popBack() }) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                }
+                Text("Settings", style = MaterialTheme.typography.headlineSmall)
+            }
         }
 
         item {
-            SettingsCard("Appearance & OLED Theme") {
-                SettingSwitch("Pure OLED Black (#000000)", state.pureOledBlack) { vm.setPureOledBlack(it) }
+            SettingsCard("Appearance & Theme") {
+                Text("Surface Style", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = state.pureOledBlack,
+                        onClick = { vm.setPureOledBlack(true) },
+                        label = { Text("Pure OLED Black") }
+                    )
+                    FilterChip(
+                        selected = !state.pureOledBlack,
+                        onClick = { vm.setPureOledBlack(false) },
+                        label = { Text("Midnight Slate") }
+                    )
+                }
                 SettingSwitch("Dynamic Wallpaper Colors (Android 12+)", state.useDynamicColor) { vm.setDynamicColor(it) }
-                Text("Accent Preset", style = MaterialTheme.typography.labelLarge)
+                Text("Accent Color", style = MaterialTheme.typography.labelLarge)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -77,11 +96,22 @@ fun SettingsScreen(
                         }
                     }
                 }
+                Text("List Density", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ListDensity.entries.forEach { density ->
+                        FilterChip(
+                            selected = state.listDensity == density,
+                            onClick = { vm.setListDensity(density) },
+                            label = { Text(density.label) }
+                        )
+                    }
+                }
             }
         }
 
         item {
             SettingsCard("Explorer & Safety") {
+                SettingSwitch("Swipe rows to act (Shelf / Delete)", state.swipeActionsEnabled) { vm.setSwipeActionsEnabled(it) }
                 SettingSwitch("Show hidden files (dotfiles)", state.showHiddenFiles) { vm.setShowHidden(it) }
                 SettingSwitch("Move deletions to Recycle Bin (.OmniTrash)", state.useTrashOnDelete) { vm.setUseTrash(it) }
                 OutlinedButton(

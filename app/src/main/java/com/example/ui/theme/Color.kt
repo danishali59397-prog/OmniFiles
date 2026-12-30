@@ -29,14 +29,14 @@ val CoralRed = Color(0xFFFF5C6C)
 val CoralRedContainer = Color(0xFF3F1117)
 
 // Semantic File Category Colors
-val CatFolder = Color(0xFF3B9EFF)
+val CatFolder = Color(0xFFFFB020)
 val CatVideo = Color(0xFFFF5C6C)
-val CatImage = Color(0xFF00E5A3)
+val CatImage = Color(0xFF14B8A6)
 val CatAudio = Color(0xFFA78BFA)
 val CatDocument = Color(0xFF60A5FA)
 val CatPdf = Color(0xFFFB7185)
-val CatArchive = Color(0xFFFFB020)
-val CatApk = Color(0xFF34D399)
+val CatArchive = Color(0xFF06B6D4)
+val CatApk = Color(0xFF10B981)
 val CatCode = Color(0xFF38BDF8)
 val CatOther = Color(0xFF94A3B8)
 
@@ -50,9 +50,9 @@ val SyntaxAttr = Color(0xFFA78BFA)
 val SyntaxKey = Color(0xFF7DD3FC)
 
 enum class OmniAccent(val label: String, val primary: Color, val container: Color) {
-    EMERALD("Mint", EmeraldMint, EmeraldMintContainer),
-    COBALT("Cobalt", CobaltBlue, CobaltBlueContainer),
+    EMERALD("Emerald", EmeraldMint, EmeraldMintContainer),
+    COBALT("Ocean Blue", CobaltBlue, CobaltBlueContainer),
     VIOLET("Violet", CyberViolet, CyberVioletContainer),
-    AMBER("Amber", SolarAmber, SolarAmberContainer),
-    CORAL("Coral", CoralRed, CoralRedContainer)
+    CORAL("Coral", CoralRed, CoralRedContainer),
+    AMBER("Amber", SolarAmber, SolarAmberContainer)
 }

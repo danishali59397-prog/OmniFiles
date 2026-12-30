@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
@@ -20,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AppDestination
+import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.HomeExplorerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ToolsHubScreen
@@ -28,6 +30,7 @@ import com.example.ui.screens.pro.*
 import com.example.ui.screens.viewers.*
 import com.example.ui.state.OmniViewModel
 import com.example.ui.theme.OmniFilesTheme
+import com.example.utils.ShortcutUtils
 
 class MainActivity : FragmentActivity() {
     private val vm: OmniViewModel by viewModels()
@@ -36,6 +39,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleShortcutIntent(intent)
         setContent {
             val state by vm.ui.collectAsStateWithLifecycle()
             OmniFilesTheme(
@@ -44,6 +48,21 @@ class MainActivity : FragmentActivity() {
                 pureOledBlack = state.pureOledBlack
             ) {
                 OmniFilesRoot(vm = vm)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShortcutIntent(intent)
+    }
+
+    private fun handleShortcutIntent(intent: Intent?) {
+        if (intent?.action == ShortcutUtils.ACTION_OPEN_FOLDER) {
+            val path = intent.getStringExtra(ShortcutUtils.EXTRA_FOLDER_PATH)
+            if (!path.isNullOrBlank()) {
+                vm.openFolderFromShortcut(path)
             }
         }
     }
@@ -108,14 +127,29 @@ private fun OmniFilesRoot(vm: OmniViewModel) {
         vm.clearSnackbar()
     }
 
-    BackHandler(enabled = state.backStack.isNotEmpty() || state.isSelectionMode || state.activeTab?.archiveFile != null) {
-        vm.popBack()
+    BackHandler(enabled = true) {
+        if (!vm.handleBackPress(hasModalOpen = false)) {
+            (context as? FragmentActivity)?.finish()
+        }
     }
 
-    val isTopLevel = state.destination is AppDestination.Explorer ||
+    val isTopLevel = state.destination is AppDestination.Home ||
+        state.destination is AppDestination.Explorer ||
         state.destination is AppDestination.Tools ||
-        state.destination is AppDestination.Vault ||
-        state.destination is AppDestination.Settings
+        state.destination is AppDestination.Vault
+
+    val onRequestStoragePerm: () -> Unit = {
+        try {
+            runtimePermLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
+            )
+        } catch (_: Throwable) {
+            vm.toast("Open system Settings to grant storage access")
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -127,6 +161,13 @@ private fun OmniFilesRoot(vm: OmniViewModel) {
                     containerColor = MaterialTheme.colorScheme.surface,
                     windowInsets = WindowInsets.navigationBars
                 ) {
+                    NavigationBarItem(
+                        selected = state.destination is AppDestination.Home,
+                        onClick = { vm.navigate(AppDestination.Home) },
+                        icon = { Icon(Icons.Rounded.Home, contentDescription = "Home") },
+                        label = { Text("Home") },
+                        modifier = Modifier.testTag("nav_home")
+                    )
                     NavigationBarItem(
                         selected = state.destination is AppDestination.Explorer,
                         onClick = { vm.navigate(AppDestination.Explorer) },
@@ -148,38 +189,36 @@ private fun OmniFilesRoot(vm: OmniViewModel) {
                         label = { Text("Vault") },
                         modifier = Modifier.testTag("nav_vault")
                     )
-                    NavigationBarItem(
-                        selected = state.destination is AppDestination.Settings,
-                        onClick = { vm.navigate(AppDestination.Settings) },
-                        icon = { Icon(Icons.Rounded.Settings, contentDescription = "Settings") },
-                        label = { Text("Settings") },
-                        modifier = Modifier.testTag("nav_settings")
-                    )
                 }
             }
         }
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (val dest = state.destination) {
+                is AppDestination.Home -> HomeDashboardScreen(
+                    state = state,
+                    vm = vm,
+                    onRequestRuntimePermission = onRequestStoragePerm
+                )
                 is AppDestination.Explorer -> HomeExplorerScreen(
                     state = state,
                     vm = vm,
-                    onRequestRuntimePermission = {
-                        try {
-                            runtimePermLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.READ_EXTERNAL_STORAGE,
-                                    Manifest.permission.WRITE_EXTERNAL_STORAGE
-                                )
-                            )
-                        } catch (_: Throwable) {
-                            vm.toast("Open system Settings to grant storage access")
-                        }
-                    }
+                    onRequestRuntimePermission = onRequestStoragePerm
                 )
                 is AppDestination.Tools -> ToolsHubScreen(state = state, vm = vm)
                 is AppDestination.Vault -> VaultScreen(state = state, vm = vm)
                 is AppDestination.Settings -> SettingsScreen(state = state, vm = vm)
+                is AppDestination.SocialCleaner -> SocialCleanerScreen(
+                    state = state,
+                    vm = vm,
+                    onBack = { vm.popBack() }
+                )
+                is AppDestination.CategoryBrowser -> CategoryBrowserScreen(
+                    title = dest.title,
+                    state = state,
+                    vm = vm,
+                    onBack = { vm.popBack() }
+                )
                 is AppDestination.PdfViewer -> PdfViewerScreen(
                     filePath = dest.filePath,
                     displayName = dest.displayName,

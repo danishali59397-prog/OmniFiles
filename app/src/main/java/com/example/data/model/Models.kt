@@ -26,7 +26,12 @@ enum class SortOption(val label: String) {
     TYPE("Type")
 }
 
-enum class ViewMode { LIST, GRID }
+enum class ViewMode { LIST, COMPACT, GRID }
+
+enum class ListDensity(val label: String) {
+    COMFORTABLE("Comfortable"),
+    COMPACT("Compact")
+}
 
 enum class ConflictAction { ASK, OVERWRITE, SKIP, AUTO_RENAME }
 
@@ -283,10 +288,13 @@ data class ConflictPrompt(
 )
 
 sealed class AppDestination {
+    data object Home : AppDestination()
     data object Explorer : AppDestination()
     data object Tools : AppDestination()
     data object Vault : AppDestination()
     data object Settings : AppDestination()
+    data object SocialCleaner : AppDestination()
+    data class CategoryBrowser(val categoryKey: String, val title: String) : AppDestination()
     data class PdfViewer(val filePath: String, val displayName: String, val vaultId: String? = null) : AppDestination()
     data class CodeEditor(val filePath: String, val displayName: String, val archivePath: String? = null, val archiveEntry: String? = null, val vaultId: String? = null) : AppDestination()
     data class HexViewer(val filePath: String, val displayName: String) : AppDestination()

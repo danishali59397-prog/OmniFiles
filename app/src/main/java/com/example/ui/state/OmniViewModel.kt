@@ -19,12 +19,18 @@ import com.example.data.engines.PdfStudioEngine
 import com.example.data.engines.RecentTimeline
 import com.example.data.engines.SmartDiscoveryEngine
 import com.example.data.engines.SmartShortcut
+import com.example.data.engines.SocialCleanerReport
+import com.example.data.engines.SocialMediaCleanerEngine
 import com.example.data.engines.TreemapNode
 import com.example.data.files.ArchiveEngine
 import com.example.data.files.ArchiveHelper
 import com.example.data.files.FileRepository
 import com.example.data.files.SmartToolsEngine
 import com.example.data.files.ThumbnailLoader
+import com.example.data.navigation.BackAction
+import com.example.data.navigation.BackNavigationController
+import com.example.data.navigation.BackSnapshot
+import com.example.data.navigation.BackTab
 import com.example.data.model.AppDestination
 import com.example.data.model.Bookmark
 import com.example.data.model.BrowserTab
@@ -34,6 +40,7 @@ import com.example.data.model.ConflictPrompt
 import com.example.data.model.DuplicateGroup
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
+import com.example.data.model.ListDensity
 import com.example.data.model.FileOpTask
 import com.example.data.model.HashReport
 import com.example.data.model.InstalledAppInfo
@@ -66,7 +73,7 @@ import java.util.UUID
 
 data class OmniUiState(
     val hasStoragePermission: Boolean = false,
-    val destination: AppDestination = AppDestination.Explorer,
+    val destination: AppDestination = AppDestination.Home,
     val backStack: List<AppDestination> = emptyList(),
     // Appearance & prefs
     val accent: OmniAccent = OmniAccent.EMERALD,
@@ -75,6 +82,8 @@ data class OmniUiState(
     val showHiddenFiles: Boolean = false,
     val useTrashOnDelete: Boolean = true,
     val viewMode: ViewMode = ViewMode.LIST,
+    val listDensity: ListDensity = ListDensity.COMFORTABLE,
+    val swipeActionsEnabled: Boolean = true,
     val sortOption: SortOption = SortOption.NAME_ASC,
     // Explorer
     val volumes: List<StorageVolumeInfo> = emptyList(),
@@ -83,6 +92,8 @@ data class OmniUiState(
     val currentItems: List<FileItem> = emptyList(),
     val isLoadingDir: Boolean = false,
     val dirError: String? = null,
+    val folderScrollPositions: Map<String, Int> = emptyMap(),
+    val isSearchBarOpen: Boolean = false,
     // Dual-pane
     val dualPaneEnabled: Boolean = false,
     val secondaryPath: String = "",
@@ -133,7 +144,16 @@ data class OmniUiState(
     val ghostJunk: GhostJunkReport = GhostJunkReport(),
     val isScanningGhostJunk: Boolean = false,
     val treemapNodes: List<TreemapNode> = emptyList(),
-    val treemapRootPath: String = ""
+    val treemapRootPath: String = "",
+    // Home Dashboard & Social Cleaner
+    val homeCategoryCounts: Map<FileCategory, Pair<Int, Long>> = emptyMap(),
+    val downloadsCountSize: Pair<Int, Long> = 0 to 0L,
+    val homeRecentFiles: List<FileItem> = emptyList(),
+    val isLoadingHomeStats: Boolean = false,
+    val socialCleanerReport: SocialCleanerReport = SocialCleanerReport(),
+    val isScanningSocial: Boolean = false,
+    val categoryItems: List<FileItem> = emptyList(),
+    val isLoadingCategory: Boolean = false
 ) {
     val activeTab: BrowserTab? get() = tabs.getOrNull(activeTabIndex)
     val isSelectionMode: Boolean get() = selectedPaths.isNotEmpty()
@@ -156,6 +176,7 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
     val exifEngine by lazy { ExifScrubberAndCompressor() }
     val mediaToolkitEngine by lazy { MediaToolkitEngine() }
     val smartDiscoveryEngine by lazy { SmartDiscoveryEngine() }
+    val socialCleanerEngine by lazy { SocialMediaCleanerEngine() }
     val fileShelf by lazy { FileShelfState() }
 
     val omniDropState: StateFlow<OmniDropState> = omniDropServer.state
@@ -168,6 +189,7 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
     private var listJob: Job? = null
     private var searchJob: Job? = null
     private var pendingArchivePassword: String? = null
+    private var lastExitPressMs: Long = 0L
 
     init {
         val root = repo.internalRoot
@@ -180,6 +202,8 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
             showHiddenFiles = prefs.showHiddenFiles,
             useTrashOnDelete = prefs.useTrashOnDelete,
             viewMode = prefs.viewMode,
+            listDensity = prefs.listDensity,
+            swipeActionsEnabled = prefs.swipeActionsEnabled,
             sortOption = prefs.sortOption,
             tabs = initialTabs,
             secondaryPath = File(root, "Download").takeIf { it.exists() }?.absolutePath ?: root,
@@ -197,6 +221,7 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
         refreshVolumes()
         loadActiveTab()
         loadSecondaryPane()
+        refreshHomeDashboard()
         checkForUpdatesSilently()
     }
 
@@ -226,6 +251,7 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
             refreshVolumes()
             loadActiveTab()
             loadSecondaryPane()
+            refreshHomeDashboard()
         }
     }
 
@@ -239,44 +265,113 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
     // Navigation
     fun navigate(dest: AppDestination) {
         _ui.update { state ->
-            val isTopTab = dest is AppDestination.Explorer || dest is AppDestination.Tools ||
-                dest is AppDestination.Vault || dest is AppDestination.Settings
+            val isTopTab = dest is AppDestination.Home ||
+                dest is AppDestination.Explorer ||
+                dest is AppDestination.Tools ||
+                dest is AppDestination.Vault
             if (isTopTab) {
-                state.copy(destination = dest, backStack = emptyList())
+                state.copy(destination = dest, backStack = emptyList(), isSearchBarOpen = false)
             } else {
-                state.copy(destination = dest, backStack = state.backStack + state.destination)
+                val nextStack = if (state.destination == dest) state.backStack else state.backStack + state.destination
+                state.copy(destination = dest, backStack = nextStack)
             }
         }
         if (dest is AppDestination.Vault) {
             _ui.update { it.copy(vaultEntries = prefs.loadVaultEntries(), hasVaultPin = prefs.hasVaultPin) }
         }
+        if (dest is AppDestination.Home && _ui.value.homeCategoryCounts.isEmpty()) {
+            refreshHomeDashboard()
+        }
+        if (dest is AppDestination.SocialCleaner && _ui.value.socialCleanerReport.buckets.isEmpty()) {
+            scanSocialMedia()
+        }
+        if (dest is AppDestination.CategoryBrowser) {
+            loadCategoryItems(dest.categoryKey)
+        }
     }
 
-    fun popBack(): Boolean {
-        val state = _ui.value
-        if (state.backStack.isNotEmpty()) {
-            val prev = state.backStack.last()
-            _ui.update { it.copy(destination = prev, backStack = it.backStack.dropLast(1)) }
-            return true
-        }
-        if (state.destination == AppDestination.Explorer) {
-            if (state.isSelectionMode) {
-                clearSelection()
-                return true
-            }
-            val tab = state.activeTab ?: return false
-            if (tab.archiveFile != null) {
-                navigateUpInActiveTab()
-                return true
-            }
-            val parent = File(tab.path).parentFile?.absolutePath
-            if (parent != null && tab.path != repo.internalRoot && tab.path != "/") {
-                openDirectory(parent)
-                return true
-            }
-        }
-        return false
+    fun openFolderFromShortcut(path: String) {
+        val dir = File(path)
+        if (!dir.exists() || !dir.isDirectory) return
+        openDirectory(dir.absolutePath)
+        navigate(AppDestination.Explorer)
     }
+
+    fun saveFolderScrollPosition(folderPath: String, index: Int) {
+        if (folderPath.isBlank()) return
+        val current = _ui.value.folderScrollPositions[folderPath]
+        if (current == index) return
+        _ui.update { it.copy(folderScrollPositions = it.folderScrollPositions + (folderPath to index)) }
+    }
+
+    fun setSearchBarOpen(open: Boolean) {
+        _ui.update { it.copy(isSearchBarOpen = open) }
+        if (!open) clearSearch()
+    }
+
+    /**
+     * Unified strict 7-level priority back handler.
+     * Returns true if consumed; returns false ONLY when double-back-to-exit allows finishing the Activity.
+     */
+    fun handleBackPress(hasModalOpen: Boolean = false, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val state = _ui.value
+        val activeTab = state.activeTab
+        val backTab = when (state.destination) {
+            is AppDestination.Home -> BackTab.HOME
+            is AppDestination.Explorer -> BackTab.FILES
+            is AppDestination.Tools -> BackTab.TOOLS
+            is AppDestination.Vault -> BackTab.VAULT
+            else -> BackTab.SETTINGS
+        }
+        val snapshot = BackSnapshot(
+            hasModalOpen = hasModalOpen,
+            isFileShelfExpanded = fileShelf.state.value.isExpanded,
+            isSelectionMode = state.isSelectionMode,
+            isSearchOpen = state.isSearchBarOpen,
+            hasSubScreenOpen = state.backStack.isNotEmpty(),
+            isInsideArchive = activeTab?.archiveFile != null,
+            currentPath = activeTab?.path.orEmpty(),
+            storageRoot = repo.internalRoot,
+            activeTab = backTab,
+            lastExitPressMs = lastExitPressMs
+        )
+        return when (val action = BackNavigationController.resolveBack(snapshot, nowMs)) {
+            BackAction.DismissModal -> true
+            BackAction.CollapseShelf -> {
+                fileShelf.collapse()
+                true
+            }
+            BackAction.ClearSelection -> {
+                clearSelection()
+                true
+            }
+            BackAction.CloseSearch -> {
+                setSearchBarOpen(false)
+                true
+            }
+            BackAction.PopSubScreen -> {
+                val prev = state.backStack.lastOrNull() ?: AppDestination.Home
+                _ui.update { it.copy(destination = prev, backStack = it.backStack.dropLast(1)) }
+                true
+            }
+            BackAction.NavigateUpParent -> {
+                navigateUpInActiveTab()
+                true
+            }
+            BackAction.SwitchToHome -> {
+                _ui.update { it.copy(destination = AppDestination.Home, backStack = emptyList()) }
+                true
+            }
+            is BackAction.WarnExit -> {
+                lastExitPressMs = action.timestampMs
+                toast("Press back again to exit")
+                true
+            }
+            BackAction.ExitApp -> false
+        }
+    }
+
+    fun popBack(): Boolean = handleBackPress(hasModalOpen = false)
 
     // Tabs & Browsing
     fun selectTab(index: Int) {
@@ -980,6 +1075,16 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(viewMode = mode) }
     }
 
+    fun setListDensity(density: ListDensity) {
+        prefs.listDensity = density
+        _ui.update { it.copy(listDensity = density) }
+    }
+
+    fun setSwipeActionsEnabled(enabled: Boolean) {
+        prefs.swipeActionsEnabled = enabled
+        _ui.update { it.copy(swipeActionsEnabled = enabled) }
+    }
+
     fun setSortOption(option: SortOption) {
         prefs.sortOption = option
         _ui.update { it.copy(sortOption = option) }
@@ -1081,6 +1186,130 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
                 scanGhostJunk()
                 refreshVolumes()
             }
+        }
+    }
+
+    fun refreshHomeDashboard() {
+        if (_ui.value.isLoadingHomeStats) return
+        viewModelScope.launch {
+            _ui.update { it.copy(isLoadingHomeStats = true) }
+            val root = repo.internalRoot
+            val stats = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val counts = mutableMapOf<FileCategory, Pair<Int, Long>>()
+                val recents = mutableListOf<FileItem>()
+                val dlDir = File(root, "Download")
+                var dlCount = 0
+                var dlSize = 0L
+                val stack = ArrayDeque<File>()
+                val rootFile = File(root)
+                if (rootFile.exists()) {
+                    stack.add(rootFile)
+                    var visited = 0
+                    while (stack.isNotEmpty() && visited < 12_000) {
+                        val cur = stack.removeLast()
+                        val files = cur.listFiles() ?: continue
+                        for (f in files) {
+                            if (f.name == ".OmniTrash" || f.name.startsWith(".")) continue
+                            if (f.isDirectory) {
+                                if (f.name != "obb" && f.name != "data") stack.add(f)
+                            } else {
+                                visited++
+                                val cat = FileItem.categorize(f.name, false)
+                                val len = f.length()
+                                val prev = counts[cat] ?: (0 to 0L)
+                                counts[cat] = (prev.first + 1) to (prev.second + len)
+                                if (f.parentFile?.absolutePath == dlDir.absolutePath) {
+                                    dlCount++
+                                    dlSize += len
+                                }
+                                if (recents.size < 400 || f.lastModified() > (recents.lastOrNull()?.lastModified ?: 0L)) {
+                                    recents.add(
+                                        FileItem(
+                                            path = f.absolutePath,
+                                            name = f.name,
+                                            isDirectory = false,
+                                            size = len,
+                                            lastModified = f.lastModified(),
+                                            extension = f.extension.lowercase(),
+                                            category = cat
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Triple(counts, dlCount to dlSize, recents.sortedByDescending { it.lastModified }.take(18))
+            }
+            _ui.update {
+                it.copy(
+                    homeCategoryCounts = stats.first,
+                    downloadsCountSize = stats.second,
+                    homeRecentFiles = stats.third,
+                    isLoadingHomeStats = false
+                )
+            }
+        }
+    }
+
+    fun scanSocialMedia() {
+        if (_ui.value.isScanningSocial) return
+        viewModelScope.launch {
+            _ui.update { it.copy(isScanningSocial = true) }
+            val report = socialCleanerEngine.scan(repo.internalRoot)
+            _ui.update { it.copy(socialCleanerReport = report, isScanningSocial = false) }
+        }
+    }
+
+    fun loadCategoryItems(categoryKey: String) {
+        viewModelScope.launch {
+            _ui.update { it.copy(isLoadingCategory = true, categoryItems = emptyList()) }
+            val root = repo.internalRoot
+            val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (categoryKey == "RECENT") {
+                    smartDiscoveryEngine.scanRecentTimeline(root, limit = 120).let { it.today + it.yesterday + it.thisWeek }
+                } else {
+                    val targetCat = runCatching { FileCategory.valueOf(categoryKey) }.getOrNull()
+                    val found = mutableListOf<FileItem>()
+                    val stack = ArrayDeque<File>()
+                    val rootFile = File(root)
+                    if (rootFile.exists() && targetCat != null) {
+                        stack.add(rootFile)
+                        var visited = 0
+                        while (stack.isNotEmpty() && visited < 12_000 && found.size < 250) {
+                            val cur = stack.removeLast()
+                            val files = cur.listFiles() ?: continue
+                            for (f in files) {
+                                if (f.name == ".OmniTrash" || f.name.startsWith(".")) continue
+                                if (f.isDirectory) {
+                                    if (f.name != "obb" && f.name != "data") stack.add(f)
+                                } else {
+                                    visited++
+                                    val cat = FileItem.categorize(f.name, false)
+                                    val matches = if (targetCat == FileCategory.DOCUMENT) {
+                                        cat == FileCategory.DOCUMENT || cat == FileCategory.PDF || cat == FileCategory.CODE
+                                    } else cat == targetCat
+                                    if (matches) {
+                                        found.add(
+                                            FileItem(
+                                                path = f.absolutePath,
+                                                name = f.name,
+                                                isDirectory = false,
+                                                size = f.length(),
+                                                lastModified = f.lastModified(),
+                                                extension = f.extension.lowercase(),
+                                                category = cat
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    found.sortedByDescending { it.lastModified }
+                }
+            }
+            _ui.update { it.copy(categoryItems = items, isLoadingCategory = false) }
         }
     }
 

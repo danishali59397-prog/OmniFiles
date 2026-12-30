@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -58,6 +59,7 @@ fun FileIconBadge(
     thumbnailLoader: ThumbnailLoader?,
     size: Dp = 44.dp,
     isScrolling: Boolean = false,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val color = categoryColor(item.category)
@@ -76,11 +78,14 @@ fun FileIconBadge(
         }
     }
 
+    val badgeModifier = modifier
+        .size(size)
+        .clip(RoundedCornerShape(13.dp))
+        .background(color.copy(alpha = 0.16f))
+        .let { base -> if (onClick != null) base.clickable(onClick = onClick) else base }
+
     Box(
-        modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(12.dp))
-            .background(color.copy(alpha = 0.14f)),
+        modifier = badgeModifier,
         contentAlignment = Alignment.Center
     ) {
         val bmp: Bitmap? = bitmap

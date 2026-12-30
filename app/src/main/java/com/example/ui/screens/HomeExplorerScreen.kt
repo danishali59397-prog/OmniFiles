@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,7 +14,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -28,8 +28,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.*
@@ -38,6 +38,8 @@ import com.example.ui.state.OmniUiState
 import com.example.ui.state.OmniViewModel
 import com.example.ui.theme.*
 import com.example.utils.FormatUtils
+import com.example.utils.PathUtils
+import com.example.utils.ShortcutUtils
 
 @Composable
 fun HomeExplorerScreen(
@@ -46,13 +48,17 @@ fun HomeExplorerScreen(
     onRequestRuntimePermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var showNewFolder by remember { mutableStateOf(false) }
     var showNewFile by remember { mutableStateOf(false) }
+    var showQuickNote by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showCreateMenu by remember { mutableStateOf(false) }
     var actionTarget by remember { mutableStateOf<FileItem?>(null) }
+    var quickPeekTarget by remember { mutableStateOf<FileItem?>(null) }
+    var confirmDeleteTarget by remember { mutableStateOf<FileItem?>(null) }
     var renameTarget by remember { mutableStateOf<FileItem?>(null) }
     var propsTarget by remember { mutableStateOf<FileItem?>(null) }
     var extractTarget by remember { mutableStateOf<FileItem?>(null) }
@@ -64,29 +70,48 @@ fun HomeExplorerScreen(
     val shelfState by vm.fileShelfState.collectAsState()
     val activeTab = state.activeTab
     val activeTasksCount = state.tasks.count { !it.isDone }
+    val folderKey = activeTab?.let { if (it.archiveFile != null) "${it.archiveFile}::${it.archiveInnerPath}" else it.path }.orEmpty()
+    val useCompactRows = state.listDensity == ListDensity.COMPACT || state.viewMode == ViewMode.COMPACT
+
+    val hasLocalOverlay = showNewFolder || showNewFile || showQuickNote || showSearch ||
+        showQueue || actionTarget != null || quickPeekTarget != null || confirmDeleteTarget != null ||
+        renameTarget != null || propsTarget != null || extractTarget != null ||
+        showCreateArchive || showBatchRename || showCommandPalette || archivePassPrompt != null
+
+    BackHandler(enabled = hasLocalOverlay) {
+        when {
+            quickPeekTarget != null -> quickPeekTarget = null
+            confirmDeleteTarget != null -> confirmDeleteTarget = null
+            actionTarget != null -> actionTarget = null
+            renameTarget != null -> renameTarget = null
+            propsTarget != null -> propsTarget = null
+            extractTarget != null -> extractTarget = null
+            archivePassPrompt != null -> archivePassPrompt = null
+            showCommandPalette -> showCommandPalette = false
+            showSearch -> { showSearch = false; vm.setSearchBarOpen(false); vm.clearSearch() }
+            showQuickNote -> showQuickNote = false
+            showNewFolder -> showNewFolder = false
+            showNewFile -> showNewFile = false
+            showCreateArchive -> showCreateArchive = false
+            showBatchRename -> showBatchRename = false
+            showQueue -> showQueue = false
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        // Brand & Quick Toolbar
+        // Clean Single-Row Top Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "OmniFiles",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                state.volumes.firstOrNull()?.let { vol ->
-                    Text(
-                        text = "${FormatUtils.formatSize(vol.freeBytes)} free of ${FormatUtils.formatSize(vol.totalBytes)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
+            Text(
+                text = "Files",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f)
+            )
             if (activeTasksCount > 0) {
                 IconButton(onClick = { showQueue = true }) {
                     BadgedBox(badge = { Badge { Text("$activeTasksCount") } }) {
@@ -95,33 +120,34 @@ fun HomeExplorerScreen(
                 }
             }
             IconButton(
-                onClick = { showCommandPalette = true },
-                modifier = Modifier.testTag("command_palette_button")
-            ) {
-                Icon(Icons.Rounded.Terminal, contentDescription = "Command Palette")
-            }
-            IconButton(
-                onClick = { showSearch = true },
+                onClick = { showSearch = true; vm.setSearchBarOpen(true) },
                 modifier = Modifier.testTag("search_button")
             ) {
                 Icon(Icons.Rounded.Search, contentDescription = "Deep Search")
             }
-            IconButton(onClick = { vm.toggleDualPane() }) {
+            IconButton(
+                onClick = {
+                    val next = when (state.viewMode) {
+                        ViewMode.LIST -> ViewMode.COMPACT
+                        ViewMode.COMPACT -> ViewMode.GRID
+                        ViewMode.GRID -> ViewMode.LIST
+                    }
+                    vm.setViewMode(next)
+                },
+                modifier = Modifier.testTag("view_mode_button")
+            ) {
                 Icon(
-                    imageVector = Icons.Rounded.VerticalSplit,
-                    contentDescription = "Dual Pane",
-                    tint = if (state.dualPaneEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(onClick = { vm.setViewMode(if (state.viewMode == ViewMode.LIST) ViewMode.GRID else ViewMode.LIST) }) {
-                Icon(
-                    imageVector = if (state.viewMode == ViewMode.LIST) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda,
-                    contentDescription = "Toggle View"
+                    imageVector = when (state.viewMode) {
+                        ViewMode.LIST -> Icons.Rounded.ViewAgenda
+                        ViewMode.COMPACT -> Icons.Rounded.DensitySmall
+                        ViewMode.GRID -> Icons.Rounded.GridView
+                    },
+                    contentDescription = "Cycle View Mode"
                 )
             }
             Box {
                 IconButton(onClick = { showSortMenu = true }) {
-                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort")
+                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort and Options")
                 }
                 DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                     SortOption.entries.forEach { opt ->
@@ -136,6 +162,41 @@ fun HomeExplorerScreen(
                             }
                         )
                     }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(if (state.dualPaneEnabled) "Exit Dual-Pane" else "Dual-Pane Split") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Rounded.VerticalSplit,
+                                contentDescription = null,
+                                tint = if (state.dualPaneEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        onClick = {
+                            vm.toggleDualPane()
+                            showSortMenu = false
+                        }
+                    )
+                }
+            }
+            IconButton(
+                onClick = { showCommandPalette = true },
+                modifier = Modifier.testTag("command_palette_button")
+            ) {
+                Icon(Icons.Rounded.Terminal, contentDescription = "Command Palette")
+            }
+            IconButton(
+                onClick = { vm.navigate(AppDestination.Settings) },
+                modifier = Modifier.testTag("files_settings_button")
+            ) {
+                BadgedBox(
+                    badge = {
+                        if (state.updateInfo?.isNewer == true) {
+                            Badge(containerColor = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                ) {
+                    Icon(Icons.Rounded.Settings, contentDescription = "Settings")
                 }
             }
         }
@@ -148,53 +209,53 @@ fun HomeExplorerScreen(
             )
         }
 
-        // Browser-Style Multi-Tab Strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            state.tabs.forEachIndexed { idx, tab ->
-                val active = idx == state.activeTabIndex
-                Row(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else OledSurfaceContainer)
-                        .border(
-                            1.dp,
-                            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else OledOutlineVariant,
-                            RoundedCornerShape(12.dp)
+        // Smart Collapsible Folder Tab Strip (shown only when 2+ tabs are open)
+        if (state.tabs.size >= 2) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                state.tabs.forEachIndexed { idx, tab ->
+                    val active = idx == state.activeTabIndex
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else OledSurfaceContainer)
+                            .border(
+                                1.dp,
+                                if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else OledOutlineVariant,
+                                RoundedCornerShape(12.dp)
+                            )
+                            .clickable { vm.selectTab(idx) }
+                            .padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (tab.archiveFile != null) Icons.Rounded.FolderZip else Icons.Rounded.Folder,
+                            contentDescription = null,
+                            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
                         )
-                        .clickable { vm.selectTab(idx) }
-                        .padding(start = 12.dp, end = if (state.tabs.size > 1) 4.dp else 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (tab.archiveFile != null) Icons.Rounded.FolderZip else Icons.Rounded.Folder,
-                        contentDescription = null,
-                        tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = tab.title,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                    if (state.tabs.size > 1) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = tab.title,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
                         IconButton(onClick = { vm.closeTab(idx) }) {
                             Icon(Icons.Rounded.Close, contentDescription = "Close tab", modifier = Modifier.size(15.dp))
                         }
                     }
                 }
-            }
-            FilledTonalIconButton(onClick = { vm.addNewTab() }) {
-                Icon(Icons.Rounded.Add, contentDescription = "New tab")
+                FilledTonalIconButton(onClick = { vm.addNewTab() }) {
+                    Icon(Icons.Rounded.Add, contentDescription = "New tab")
+                }
             }
         }
 
@@ -230,15 +291,17 @@ fun HomeExplorerScreen(
             }
         }
 
-        // Breadcrumb Path Bar
+        // Human-Friendly Breadcrumb Path Bar with subtle + Tab action
         if (activeTab != null) {
             BreadcrumbBar(
                 tab = activeTab,
+                internalRoot = vm.repo.internalRoot,
                 isBookmarked = state.bookmarks.any { it.path == activeTab.path },
                 onBack = { vm.navigateUpInActiveTab() },
                 onJump = { vm.openDirectory(it) },
                 onJumpArchive = { arch, inner -> vm.openArchive(arch, inner) },
-                onToggleBookmark = { vm.toggleBookmarkCurrent() }
+                onToggleBookmark = { vm.toggleBookmarkCurrent() },
+                onNewTab = { vm.addNewTab() }
             )
         }
 
@@ -324,14 +387,22 @@ fun HomeExplorerScreen(
                     // Top Pane
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         PaneListContent(
+                            folderKey = folderKey,
+                            savedScrollIndex = state.folderScrollPositions[folderKey] ?: 0,
+                            onSaveScroll = { k, idx -> vm.saveFolderScrollPosition(k, idx) },
                             items = state.currentItems,
                             selectedPaths = state.selectedPaths,
                             isLoading = state.isLoadingDir,
                             error = state.dirError,
                             viewMode = ViewMode.LIST,
+                            isCompact = useCompactRows,
+                            swipeEnabled = state.swipeActionsEnabled,
                             thumbnailLoader = vm.thumbnailLoader,
                             onItemClick = { vm.onItemClick(it) },
                             onItemLongClick = { vm.toggleSelect(it.path) },
+                            onBadgeClick = { quickPeekTarget = it },
+                            onSwipeAddToShelf = { vm.addToShelf(listOf(it)) },
+                            onSwipeDelete = { confirmDeleteTarget = it },
                             onMoreClick = { actionTarget = it },
                             onUnlockArchive = { archivePassPrompt = activeTab?.archiveFile }
                         )
@@ -370,14 +441,16 @@ fun HomeExplorerScreen(
                     // Bottom Pane
                     LazyColumn(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         items(state.secondaryItems, key = { "p2_${it.path}" }) { item ->
                             FileListRow(
                                 item = item,
                                 isSelected = false,
                                 thumbnailLoader = vm.thumbnailLoader,
+                                isCompact = useCompactRows,
+                                onBadgeClick = { quickPeekTarget = item },
                                 onClick = {
                                     if (item.isDirectory) vm.openSecondaryDirectory(item.path)
                                     else vm.onItemClick(item)
@@ -390,23 +463,31 @@ fun HomeExplorerScreen(
                 }
             } else {
                 PaneListContent(
+                    folderKey = folderKey,
+                    savedScrollIndex = state.folderScrollPositions[folderKey] ?: 0,
+                    onSaveScroll = { k, idx -> vm.saveFolderScrollPosition(k, idx) },
                     items = state.currentItems,
                     selectedPaths = state.selectedPaths,
                     isLoading = state.isLoadingDir,
                     error = state.dirError,
                     viewMode = state.viewMode,
+                    isCompact = useCompactRows,
+                    swipeEnabled = state.swipeActionsEnabled,
                     thumbnailLoader = vm.thumbnailLoader,
                     onItemClick = { vm.onItemClick(it) },
                     onItemLongClick = {
                         if (state.isSelectionMode && state.lastSelectedAnchor != null) vm.rangeSelectTo(it.path)
                         else vm.toggleSelect(it.path)
                     },
+                    onBadgeClick = { quickPeekTarget = it },
+                    onSwipeAddToShelf = { vm.addToShelf(listOf(it)) },
+                    onSwipeDelete = { confirmDeleteTarget = it },
                     onMoreClick = { actionTarget = it },
                     onUnlockArchive = { archivePassPrompt = activeTab?.archiveFile }
                 )
             }
 
-            // FAB for Create Folder / File / Archive
+            // FAB for Create Folder / File / Quick Note-to-PDF
             if (activeTab?.archiveFile == null && !state.isSelectionMode) {
                 Box(
                     modifier = Modifier
@@ -433,6 +514,11 @@ fun HomeExplorerScreen(
                             onClick = { showCreateMenu = false; showNewFile = true }
                         )
                         DropdownMenuItem(
+                            text = { Text("Quick Note / Paste to PDF") },
+                            leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = CatPdf) },
+                            onClick = { showCreateMenu = false; showQuickNote = true }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Background Queue") },
                             leadingIcon = { Icon(Icons.Rounded.Queue, contentDescription = null) },
                             onClick = { showCreateMenu = false; showQueue = true }
@@ -457,6 +543,18 @@ fun HomeExplorerScreen(
                             actionTarget = null
                         }
                     } else {
+                        if (item.isDirectory) {
+                            MenuActionRow(Icons.Rounded.AddToHomeScreen, "Add to Home Screen") {
+                                ShortcutUtils.pinFolderToHomeScreen(context, item.path, item.name)
+                                    .onSuccess { vm.toast("Pinned ${item.name} to Home screen") }
+                                    .onFailure { vm.toast(it.message ?: "Shortcut pinning unavailable") }
+                                actionTarget = null
+                            }
+                        } else {
+                            MenuActionRow(Icons.Rounded.Visibility, "Quick Peek") {
+                                quickPeekTarget = item; actionTarget = null
+                            }
+                        }
                         if (item.isArchiveFile) {
                             MenuActionRow(Icons.Rounded.Unarchive, "Extract…") {
                                 extractTarget = item
@@ -564,6 +662,45 @@ fun HomeExplorerScreen(
             onDismiss = { archivePassPrompt = null },
             onConfirm = { pw -> vm.openArchive(arch, "", pw); archivePassPrompt = null })
     }
+    if (showQuickNote) {
+        val outDir = activeTab?.path?.takeIf { activeTab.archiveFile == null } ?: vm.repo.internalRoot
+        QuickNoteToPdfDialog(
+            outputDir = outDir,
+            onSaved = { msg ->
+                vm.toast(msg)
+                vm.loadActiveTab()
+            },
+            onDismiss = { showQuickNote = false }
+        )
+    }
+    quickPeekTarget?.let { target ->
+        QuickPeekDialog(
+            item = target,
+            vm = vm,
+            onOpenFull = {
+                vm.onItemClick(target)
+                quickPeekTarget = null
+            },
+            onDismiss = { quickPeekTarget = null }
+        )
+    }
+    confirmDeleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteTarget = null },
+            title = { Text("Move to Recycle Bin?") },
+            text = { Text("Move \"${target.name}\" to Recycle Bin? You can undo or restore it for 30 days.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed),
+                    onClick = {
+                        vm.deleteItems(listOf(target))
+                        confirmDeleteTarget = null
+                    }
+                ) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteTarget = null }) { Text("Cancel") } }
+        )
+    }
     if (showSearch) {
         DeepSearchDialog(
             results = state.searchResults,
@@ -571,7 +708,7 @@ fun HomeExplorerScreen(
             thumbnailLoader = vm.thumbnailLoader,
             onSearch = { vm.runDeepSearch(it) },
             onOpenItem = { vm.onItemClick(it) },
-            onDismiss = { showSearch = false; vm.clearSearch() }
+            onDismiss = { showSearch = false; vm.setSearchBarOpen(false); vm.clearSearch() }
         )
     }
     if (showQueue) {
@@ -633,13 +770,15 @@ private fun StoragePermissionBanner(
 @Composable
 private fun BreadcrumbBar(
     tab: BrowserTab,
+    internalRoot: String,
     isBookmarked: Boolean,
     onBack: () -> Unit,
     onJump: (String) -> Unit,
     onJumpArchive: (String, String) -> Unit,
-    onToggleBookmark: () -> Unit
+    onToggleBookmark: () -> Unit,
+    onNewTab: () -> Unit
 ) {
-    val segments = remember(tab.path, tab.archiveFile, tab.archiveInnerPath) {
+    val segments = remember(tab.path, tab.archiveFile, tab.archiveInnerPath, internalRoot) {
         if (tab.archiveFile != null) {
             val archName = java.io.File(tab.archiveFile).name
             val innerParts = tab.archiveInnerPath.split('/').filter { it.isNotBlank() }
@@ -652,17 +791,12 @@ private fun BreadcrumbBar(
                 }
             }
         } else {
-            val parts = tab.path.split('/').filter { it.isNotBlank() }
-            var acc = ""
-            parts.map { p ->
-                acc += "/$p"
-                p to acc
-            }
+            PathUtils.humanBreadcrumbs(tab.path, internalRoot).map { it.label to it.targetPath }
         }
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onBack) {
@@ -698,6 +832,14 @@ private fun BreadcrumbBar(
             }
         }
         if (tab.archiveFile == null) {
+            IconButton(onClick = onNewTab) {
+                Icon(
+                    imageVector = Icons.Rounded.NoteAdd,
+                    contentDescription = "New Folder Tab",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
             IconButton(onClick = onToggleBookmark) {
                 Icon(
                     imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
@@ -758,14 +900,22 @@ private fun SelectionActionBar(
 
 @Composable
 private fun PaneListContent(
+    folderKey: String,
+    savedScrollIndex: Int,
+    onSaveScroll: (String, Int) -> Unit,
     items: List<FileItem>,
     selectedPaths: Set<String>,
     isLoading: Boolean,
     error: String?,
     viewMode: ViewMode,
+    isCompact: Boolean,
+    swipeEnabled: Boolean,
     thumbnailLoader: com.example.data.files.ThumbnailLoader,
     onItemClick: (FileItem) -> Unit,
     onItemLongClick: (FileItem) -> Unit,
+    onBadgeClick: (FileItem) -> Unit,
+    onSwipeAddToShelf: (FileItem) -> Unit,
+    onSwipeDelete: (FileItem) -> Unit,
     onMoreClick: (FileItem) -> Unit,
     onUnlockArchive: () -> Unit
 ) {
@@ -795,7 +945,17 @@ private fun PaneListContent(
             Text("Tap + to create a file or folder.", style = MaterialTheme.typography.bodySmall, color = TextMuted)
         }
         viewMode == ViewMode.GRID -> {
-            val gridState = rememberLazyGridState()
+            val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = savedScrollIndex)
+            LaunchedEffect(folderKey, items.size) {
+                if (items.isNotEmpty() && savedScrollIndex in items.indices) {
+                    gridState.scrollToItem(savedScrollIndex)
+                }
+            }
+            LaunchedEffect(gridState.firstVisibleItemIndex, folderKey) {
+                if (folderKey.isNotEmpty()) {
+                    onSaveScroll(folderKey, gridState.firstVisibleItemIndex)
+                }
+            }
             val isScrolling by remember { derivedStateOf { gridState.isScrollInProgress } }
             LazyVerticalGrid(
                 state = gridState,
@@ -814,6 +974,7 @@ private fun PaneListContent(
                         isSelected = item.path in selectedPaths,
                         thumbnailLoader = thumbnailLoader,
                         isScrolling = isScrolling,
+                        onBadgeClick = { onBadgeClick(item) },
                         onClick = { onItemClick(item) },
                         onLongClick = { onItemLongClick(item) }
                     )
@@ -821,12 +982,22 @@ private fun PaneListContent(
             }
         }
         else -> {
-            val listState = rememberLazyListState()
+            val listState = rememberLazyListState(initialFirstVisibleItemIndex = savedScrollIndex)
+            LaunchedEffect(folderKey, items.size) {
+                if (items.isNotEmpty() && savedScrollIndex in items.indices) {
+                    listState.scrollToItem(savedScrollIndex)
+                }
+            }
+            LaunchedEffect(listState.firstVisibleItemIndex, folderKey) {
+                if (folderKey.isNotEmpty()) {
+                    onSaveScroll(folderKey, listState.firstVisibleItemIndex)
+                }
+            }
             val isScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 92.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                contentPadding = PaddingValues(top = 2.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 items(
                     items = items,
@@ -838,6 +1009,11 @@ private fun PaneListContent(
                         isSelected = item.path in selectedPaths,
                         thumbnailLoader = thumbnailLoader,
                         isScrolling = isScrolling,
+                        isCompact = isCompact,
+                        onBadgeClick = { onBadgeClick(item) },
+                        swipeEnabled = swipeEnabled,
+                        onSwipeAddToShelf = { onSwipeAddToShelf(item) },
+                        onSwipeDelete = { onSwipeDelete(item) },
                         onClick = { onItemClick(item) },
                         onLongClick = { onItemLongClick(item) },
                         onMoreClick = { onMoreClick(item) }

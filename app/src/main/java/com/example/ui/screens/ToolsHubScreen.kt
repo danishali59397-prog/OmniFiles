@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -51,6 +52,10 @@ fun ToolsHubScreen(
     var activePane by remember { mutableStateOf(ToolPane.HUB) }
     val dropState by vm.omniDropState.collectAsState()
 
+    BackHandler(enabled = activePane != ToolPane.HUB) {
+        activePane = ToolPane.HUB
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -78,8 +83,22 @@ fun ToolsHubScreen(
                     ToolPane.RECENT -> "Recent Timeline"
                     ToolPane.GHOST_JUNK -> "Ghost Junk Radar"
                 },
-                style = MaterialTheme.typography.headlineSmall
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f)
             )
+            if (activePane == ToolPane.HUB) {
+                IconButton(onClick = { vm.navigate(AppDestination.Settings) }) {
+                    BadgedBox(
+                        badge = {
+                            if (state.updateInfo?.isNewer == true) {
+                                Badge(containerColor = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                    }
+                }
+            }
         }
 
         when (activePane) {
@@ -109,6 +128,11 @@ fun ToolsHubScreen(
                 }
                 item {
                     Text("Flagship Pro Studio", style = MaterialTheme.typography.titleSmall, color = EmeraldMint)
+                }
+                item {
+                    ToolCard("Social Media Cleaner", "Clean WhatsApp & Telegram media safely via Recycle Bin", Icons.Rounded.CleaningServices, CatImage) {
+                        vm.navigate(AppDestination.SocialCleaner)
+                    }
                 }
                 item {
                     ToolCard("PDF Studio (Offline)", "Merge, Split ranges, Images→PDF with Scan Filters, PDF→Images", Icons.Rounded.PictureAsPdf, CatPdf) {

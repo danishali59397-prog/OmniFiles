@@ -100,6 +100,19 @@ class OmniPrefs(context: Context) {
         }.getOrDefault(SortOption.NAME_ASC)
         set(value) = prefs.edit().putString("sort_option", value.name).apply()
 
+    var listDensity: com.example.data.model.ListDensity
+        get() = runCatching {
+            com.example.data.model.ListDensity.valueOf(
+                prefs.getString("list_density", com.example.data.model.ListDensity.COMFORTABLE.name)
+                    ?: com.example.data.model.ListDensity.COMFORTABLE.name
+            )
+        }.getOrDefault(com.example.data.model.ListDensity.COMFORTABLE)
+        set(value) = prefs.edit().putString("list_density", value.name).apply()
+
+    var swipeActionsEnabled: Boolean
+        get() = prefs.getBoolean("swipe_actions_enabled", true)
+        set(value) = prefs.edit().putBoolean("swipe_actions_enabled", value).apply()
+
     var omniDropPin: String
         get() = prefs.getString("omnidrop_pin", "") ?: ""
         set(value) = prefs.edit().putString("omnidrop_pin", value).apply()
