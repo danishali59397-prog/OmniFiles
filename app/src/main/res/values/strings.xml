@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">OmniFiles</string>
+    <string name="channel_file_ops">File Operations</string>
+    <string name="channel_file_ops_desc">Progress notifications for copy, move, extract, compress, and Wi-Fi transfer tasks</string>
+    <string name="channel_omnidrop">OmniDrop Wi-Fi Transfer</string>
+    <string name="channel_omnidrop_desc">Active local Wi-Fi file server status</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "OmniFiles",
+  "description": "Flagship OLED dark Android file manager with multi-tab explorer, ZArchiver-grade archives, built-in PDF/code/hex/media viewers, APK/XAPK installer, duplicate finder, OmniDrop Wi-Fi transfer, and AES-256 encrypted vault.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
