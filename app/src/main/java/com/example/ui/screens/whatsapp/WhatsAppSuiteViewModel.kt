@@ -36,8 +36,11 @@ data class WhatsAppSuiteUiState(
     val messageQuery: String = "",
     // Backup
     val autoBackupEnabled: Boolean = false,
-    val backupCapMb: Int = 250,
+    val backupCapMb: Int = 50,
     val backupIncludeSent: Boolean = false,
+    val backupPhotosEnabled: Boolean = true,
+    val backupVoiceEnabled: Boolean = true,
+    val backupVideosEnabled: Boolean = false,
     val backedUpItems: List<BackedUpMediaItem> = emptyList(),
     val backupUsedBytes: Long = 0L,
     val isScanningBackup: Boolean = false,
@@ -90,7 +93,10 @@ class WhatsAppSuiteViewModel(app: Application) : AndroidViewModel(app) {
                 hasWhatsAppBusiness = hasW4b,
                 autoBackupEnabled = prefs.waAutoBackupEnabled,
                 backupCapMb = prefs.waBackupCapMb,
-                backupIncludeSent = prefs.waBackupIncludeSent
+                backupIncludeSent = prefs.waBackupIncludeSent,
+                backupPhotosEnabled = prefs.waBackupPhotosEnabled,
+                backupVoiceEnabled = prefs.waBackupVoiceEnabled,
+                backupVideosEnabled = prefs.waBackupVideosEnabled
             )
         }
         refreshStatuses()
@@ -200,6 +206,31 @@ class WhatsAppSuiteViewModel(app: Application) : AndroidViewModel(app) {
         if (prefs.waAutoBackupEnabled) {
             backupManager.startWatching()
             scanMediaBackupNow(silent = true)
+        } else {
+            loadBackups()
+        }
+    }
+
+    fun setBackupTypeEnabled(type: WaMediaType, enabled: Boolean) {
+        when (type) {
+            WaMediaType.PHOTO -> {
+                prefs.waBackupPhotosEnabled = enabled
+                _ui.update { it.copy(backupPhotosEnabled = enabled) }
+            }
+            WaMediaType.VOICE -> {
+                prefs.waBackupVoiceEnabled = enabled
+                _ui.update { it.copy(backupVoiceEnabled = enabled) }
+            }
+            WaMediaType.VIDEO -> {
+                prefs.waBackupVideosEnabled = enabled
+                _ui.update { it.copy(backupVideosEnabled = enabled) }
+            }
+        }
+        if (prefs.waAutoBackupEnabled) {
+            backupManager.startWatching()
+            if (enabled) scanMediaBackupNow(silent = true) else loadBackups()
+        } else {
+            loadBackups()
         }
     }
 

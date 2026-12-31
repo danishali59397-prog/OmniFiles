@@ -375,12 +375,24 @@ class OmniPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean("wa_auto_backup_enabled", value).apply()
 
     var waBackupCapMb: Int
-        get() = prefs.getInt("wa_backup_cap_mb", 250)
+        get() = prefs.getInt("wa_backup_cap_mb", 50).coerceIn(50, 250)
         set(value) = prefs.edit().putInt("wa_backup_cap_mb", value).apply()
 
     var waBackupIncludeSent: Boolean
         get() = prefs.getBoolean("wa_backup_include_sent", false)
         set(value) = prefs.edit().putBoolean("wa_backup_include_sent", value).apply()
+
+    var waBackupPhotosEnabled: Boolean
+        get() = prefs.getBoolean("wa_backup_photos_enabled", true)
+        set(value) = prefs.edit().putBoolean("wa_backup_photos_enabled", value).apply()
+
+    var waBackupVoiceEnabled: Boolean
+        get() = prefs.getBoolean("wa_backup_voice_enabled", true)
+        set(value) = prefs.edit().putBoolean("wa_backup_voice_enabled", value).apply()
+
+    var waBackupVideosEnabled: Boolean
+        get() = prefs.getBoolean("wa_backup_videos_enabled", false)
+        set(value) = prefs.edit().putBoolean("wa_backup_videos_enabled", value).apply()
 
     fun loadWaStatusTreeUris(): List<String> {
         val raw = prefs.getString("wa_status_tree_uris", null) ?: return emptyList()

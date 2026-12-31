@@ -190,4 +190,93 @@ class WhatsAppSuiteTest {
         assertEquals(WaMediaType.VOICE, WhatsAppBackupPruner.classifyMediaFile("PTT_03.opus"))
         assertNull(WhatsAppBackupPruner.classifyMediaFile("doc.pdf"))
     }
+
+    @Test
+    fun timestampFormatting_includesDateAnd12HourTime() {
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            set(2026, java.util.Calendar.DECEMBER, 31, 17, 40, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        assertEquals(
+            "Dec 31 • 5:40 PM",
+            com.example.data.whatsapp.WhatsAppTimeFormatter.formatMessageTimestamp(cal.timeInMillis, timeZone = utc)
+        )
+        assertEquals(
+            "Dec 31, 5:40 PM",
+            com.example.data.whatsapp.WhatsAppTimeFormatter.formatHeaderTimestamp(cal.timeInMillis, timeZone = utc)
+        )
+        assertEquals("12.5 MB", com.example.data.whatsapp.WhatsAppTimeFormatter.formatMbCompact((12.5 * 1024 * 1024).toLong()))
+    }
+
+    @Test
+    fun zeroDuplicate_sizePlusQuickHashDetectsIdenticalFiles() {
+        val tmpDir = kotlin.io.path.createTempDirectory("wa_dedup_test").toFile()
+        try {
+            val a = java.io.File(tmpDir, "a.jpg").apply { writeBytes(ByteArray(4096) { (it % 251).toByte() }) }
+            val b = java.io.File(tmpDir, "b.jpg").apply { writeBytes(ByteArray(4096) { (it % 251).toByte() }) }
+            val c = java.io.File(tmpDir, "c.jpg").apply { writeBytes(ByteArray(4096) { ((it + 1) % 251).toByte() }) }
+            val d = java.io.File(tmpDir, "d.jpg").apply { writeBytes(ByteArray(4097) { (it % 251).toByte() }) }
+
+            val keyA = com.example.data.whatsapp.MediaDedupKey(a.length(), com.example.data.whatsapp.WhatsAppMediaDedup.computeQuickHash(a))
+            val keyB = com.example.data.whatsapp.MediaDedupKey(b.length(), com.example.data.whatsapp.WhatsAppMediaDedup.computeQuickHash(b))
+            val keyC = com.example.data.whatsapp.MediaDedupKey(c.length(), com.example.data.whatsapp.WhatsAppMediaDedup.computeQuickHash(c))
+            val keyD = com.example.data.whatsapp.MediaDedupKey(d.length(), com.example.data.whatsapp.WhatsAppMediaDedup.computeQuickHash(d))
+
+            assertTrue(com.example.data.whatsapp.WhatsAppMediaDedup.isDuplicate(keyB, listOf(keyA)))
+            assertFalse(com.example.data.whatsapp.WhatsAppMediaDedup.isDuplicate(keyC, listOf(keyA)))
+            assertFalse(com.example.data.whatsapp.WhatsAppMediaDedup.isDuplicate(keyD, listOf(keyA)))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fiftyMbFifoCap_andSevenDayRedundantPruning() {
+        assertEquals(listOf(50, 100, 250), WhatsAppConstants.STORAGE_CAP_OPTIONS_MB)
+        assertEquals(50, WhatsAppConstants.DEFAULT_BACKUP_CAP_MB)
+
+        val mb = 1024L * 1024L
+        val files = listOf(
+            MediaBackupFileMeta("/b/oldest.jpg", sizeBytes = 20L * mb, modifiedMs = 1_000L),
+            MediaBackupFileMeta("/b/mid.opus", sizeBytes = 25L * mb, modifiedMs = 2_000L),
+            MediaBackupFileMeta("/b/newest.jpg", sizeBytes = 20L * mb, modifiedMs = 3_000L)
+        )
+        // Total = 65 MB, 50 MB cap -> delete oldest (20 MB) leaves 45 MB (<= 50 MB)
+        val deleted = WhatsAppBackupPruner.computeFilesToDeleteForCap(files, maxBytes = 50L * mb)
+        assertEquals(listOf("/b/oldest.jpg"), deleted.map { it.path })
+
+        val now = 20L * 86_400_000L
+        val sevenDays = WhatsAppConstants.REDUNDANT_CACHE_MAX_AGE_MS
+        val cacheItems = listOf(
+            MediaBackupFileMeta("/b/redundant_old.jpg", 100L, modifiedMs = now - sevenDays - 1_000L, originalStillExists = true),
+            MediaBackupFileMeta("/b/deleted_old.jpg", 100L, modifiedMs = now - sevenDays - 1_000L, originalStillExists = false),
+            MediaBackupFileMeta("/b/redundant_fresh.jpg", 100L, modifiedMs = now - 86_400_000L, originalStillExists = true)
+        )
+        val pruned = WhatsAppBackupPruner.computeRedundantCopiesToPrune(cacheItems, nowMs = now)
+        assertEquals(listOf("/b/redundant_old.jpg"), pruned.map { it.path })
+    }
+
+    @Test
+    fun mediaMatcher_detectsNotificationHintsAndClosestFile() {
+        assertEquals(WaMediaType.PHOTO, com.example.data.whatsapp.WhatsAppMediaMatcher.detectMediaHint("📷 Sent a photo"))
+        assertEquals(WaMediaType.PHOTO, com.example.data.whatsapp.WhatsAppMediaMatcher.detectMediaHint("Sent 3 photos"))
+        assertEquals(WaMediaType.VIDEO, com.example.data.whatsapp.WhatsAppMediaMatcher.detectMediaHint("Sent a video"))
+        assertEquals(WaMediaType.VOICE, com.example.data.whatsapp.WhatsAppMediaMatcher.detectMediaHint("🎤 Voice message (0:14)"))
+        assertEquals(WaMediaType.VOICE, com.example.data.whatsapp.WhatsAppMediaMatcher.detectMediaHint("Audio"))
+        assertNull(com.example.data.whatsapp.WhatsAppMediaMatcher.detectMediaHint("See you tomorrow!"))
+
+        val msg = WhatsAppMessageRecord(
+            packageName = WhatsAppConstants.PKG_WHATSAPP,
+            sender = "Ali",
+            text = "Voice message (0:12)",
+            timestampMs = 1_000_000L
+        )
+        val candidates = listOf(
+            com.example.data.whatsapp.MediaMatchCandidate("wrong_type", WaMediaType.PHOTO, 1_000_500L),
+            com.example.data.whatsapp.MediaMatchCandidate("voice_close", WaMediaType.VOICE, 1_015_000L),
+            com.example.data.whatsapp.MediaMatchCandidate("voice_far", WaMediaType.VOICE, 5_000_000L)
+        )
+        assertEquals("voice_close", com.example.data.whatsapp.WhatsAppMediaMatcher.findBestMatchId(msg, candidates))
+    }
 }

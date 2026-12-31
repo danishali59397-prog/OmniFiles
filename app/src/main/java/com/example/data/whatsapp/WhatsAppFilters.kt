@@ -1,8 +1,16 @@
 package com.example.data.whatsapp
 
+import java.io.File
+import java.io.RandomAccessFile
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
 /**
- * Pure-JVM constants, models, notification filtering, deduplication, and FIFO cap pruner
- * for the offline OmniFiles WhatsApp Suite.
+ * Pure-JVM constants, models, timestamp formatting, media matching, deduplication,
+ * notification filtering, and FIFO/7-day redundant-copy pruner for OmniFiles WhatsApp Suite.
  */
 object WhatsAppConstants {
     const val PKG_WHATSAPP = "com.whatsapp"
@@ -10,8 +18,11 @@ object WhatsAppConstants {
     const val MAX_STORED_MESSAGES = 500
     const val DUPLICATE_WINDOW_MS = 30_000L
     const val STREAM_BUFFER_BYTES = 64 * 1024
+    const val QUICK_HASH_SAMPLE_BYTES = 64 * 1024
+    const val REDUNDANT_CACHE_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
+    const val DEFAULT_BACKUP_CAP_MB = 50
     val ALLOWED_PACKAGES = setOf(PKG_WHATSAPP, PKG_WHATSAPP_BUSINESS)
-    val STORAGE_CAP_OPTIONS_MB = listOf(100, 250, 500)
+    val STORAGE_CAP_OPTIONS_MB = listOf(50, 100, 250)
 
     fun sourceLabel(pkg: String): String = when (pkg) {
         PKG_WHATSAPP_BUSINESS -> "WA Business"
@@ -43,8 +54,143 @@ data class WhatsAppMessageRecord(
 data class MediaBackupFileMeta(
     val path: String,
     val sizeBytes: Long,
+    val modifiedMs: Long,
+    val originalStillExists: Boolean = false
+)
+
+data class MediaDedupKey(
+    val sizeBytes: Long,
+    val quickHash: String
+)
+
+data class MediaMatchCandidate(
+    val id: String,
+    val mediaType: WaMediaType,
     val modifiedMs: Long
 )
+
+object WhatsAppTimeFormatter {
+    /**
+     * Exact message timestamp: e.g. `Dec 31 • 5:40 PM` in local timezone.
+     */
+    fun formatMessageTimestamp(
+        epochMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        locale: Locale = Locale.US
+    ): String {
+        val sdf = SimpleDateFormat("MMM d • h:mm a", locale).apply {
+            this.timeZone = timeZone
+        }
+        return sdf.format(Date(epochMs))
+    }
+
+    /**
+     * Chat group header timestamp: e.g. `Dec 31, 5:40 PM` in local timezone.
+     */
+    fun formatHeaderTimestamp(
+        epochMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+        locale: Locale = Locale.US
+    ): String {
+        val sdf = SimpleDateFormat("MMM d, h:mm a", locale).apply {
+            this.timeZone = timeZone
+        }
+        return sdf.format(Date(epochMs))
+    }
+
+    /**
+     * Compact MB label for the live storage meter: e.g. `12.4 MB`.
+     */
+    fun formatMbCompact(bytes: Long): String {
+        val mb = bytes.coerceAtLeast(0L).toDouble() / (1024.0 * 1024.0)
+        return String.format(Locale.US, "%.1f MB", mb)
+    }
+}
+
+object WhatsAppMediaDedup {
+    /**
+     * Computes a fast, low-memory SHA-256 fingerprint using file length + first 64KB + last 64KB.
+     * Avoids reading large videos completely into RAM.
+     */
+    fun computeQuickHash(file: File): String {
+        val len = file.length()
+        if (len <= 0L) return ""
+        val md = MessageDigest.getInstance("SHA-256")
+        // Mix file size into hash digest
+        for (shift in 56 downTo 0 step 8) {
+            md.update(((len ushr shift) and 0xFF).toByte())
+        }
+        val sample = WhatsAppConstants.QUICK_HASH_SAMPLE_BYTES
+        val buf = ByteArray(minOf(sample.toLong(), len).toInt())
+        RandomAccessFile(file, "r").use { raf ->
+            val headRead = raf.read(buf)
+            if (headRead > 0) md.update(buf, 0, headRead)
+            if (len > sample.toLong()) {
+                val tailPos = (len - sample.toLong()).coerceAtLeast(0L)
+                raf.seek(tailPos)
+                val tailRead = raf.read(buf)
+                if (tailRead > 0) md.update(buf, 0, tailRead)
+            }
+        }
+        return md.digest().take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    fun isDuplicate(
+        candidate: MediaDedupKey,
+        existing: Collection<MediaDedupKey>
+    ): Boolean {
+        if (candidate.sizeBytes <= 0L || candidate.quickHash.isEmpty()) return false
+        return existing.any {
+            it.sizeBytes == candidate.sizeBytes && it.quickHash.equals(candidate.quickHash, ignoreCase = true)
+        }
+    }
+}
+
+object WhatsAppMediaMatcher {
+    private val PHOTO_PATTERN = Regex(
+        "^(sent\\s+(a|\\d+)\\s+photos?|photo|photos|image|images|gif|sticker|\\d+\\s+photos?)(\\b|:|\\s*\\(|$).*",
+        RegexOption.IGNORE_CASE
+    )
+    private val VIDEO_PATTERN = Regex(
+        "^(sent\\s+(a|\\d+)\\s+videos?|video|videos|\\d+\\s+videos?)(\\b|:|\\s*\\(|$).*",
+        RegexOption.IGNORE_CASE
+    )
+    private val VOICE_PATTERN = Regex(
+        "^(sent\\s+(a|\\d+)\\s+(voice\\s+(message|note)|audio)|voice\\s+(message|note)|audio|ptt)(\\b|:|\\s*\\(|$).*",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun detectMediaHint(text: String?): WaMediaType? {
+        if (text.isNullOrBlank()) return null
+        // Strip leading emojis / punctuation / spaces so "📷 Photo" matches cleanly
+        val cleaned = text.trim()
+            .dropWhile { !it.isLetterOrDigit() }
+            .trim()
+        if (cleaned.isEmpty()) return null
+        return when {
+            VOICE_PATTERN.matches(cleaned) -> WaMediaType.VOICE
+            VIDEO_PATTERN.matches(cleaned) -> WaMediaType.VIDEO
+            PHOTO_PATTERN.matches(cleaned) -> WaMediaType.PHOTO
+            else -> null
+        }
+    }
+
+    fun findBestMatchId(
+        message: WhatsAppMessageRecord,
+        candidates: List<MediaMatchCandidate>,
+        maxWindowMs: Long = 15L * 60L * 1000L
+    ): String? {
+        val hintType = detectMediaHint(message.text) ?: return null
+        return candidates
+            .asSequence()
+            .filter { it.mediaType == hintType }
+            .map { it to kotlin.math.abs(it.modifiedMs - message.timestampMs) }
+            .filter { (_, diff) -> diff <= maxWindowMs }
+            .minByOrNull { (_, diff) -> diff }
+            ?.first
+            ?.id
+    }
+}
 
 object WhatsAppNotificationFilter {
 
@@ -92,7 +238,6 @@ object WhatsAppNotificationFilter {
         val lowerText = cleanText.lowercase()
         val lowerTitle = cleanTitle.lowercase()
 
-        // Drop generic "WhatsApp: 3 messages from 2 chats" or bare summary titles
         if (SUMMARY_PATTERNS.any { it.matches(cleanText) }) return true
         if (lowerTitle in SYSTEM_TITLES && (
                 lowerText.contains("checking for") ||
@@ -139,7 +284,6 @@ object WhatsAppNotificationFilter {
             return null
         }
 
-        // Also drop exact consecutive head duplicate regardless of short timestamp jitter
         val head = existingNewestFirst.firstOrNull()
         if (head != null &&
             head.packageName == candidate.packageName &&
@@ -217,6 +361,19 @@ object WhatsAppBackupPruner {
             ext in VOICE_EXTS -> WaMediaType.VOICE
             else -> null
         }
+    }
+
+    /**
+     * Auto-prunes redundant cached copies that are STILL safely present in WhatsApp's folder
+     * AND older than [maxAgeMs] (default: 7 days).
+     */
+    fun computeRedundantCopiesToPrune(
+        files: List<MediaBackupFileMeta>,
+        nowMs: Long,
+        maxAgeMs: Long = WhatsAppConstants.REDUNDANT_CACHE_MAX_AGE_MS
+    ): List<MediaBackupFileMeta> {
+        val cutoff = nowMs - maxAgeMs.coerceAtLeast(0L)
+        return files.filter { it.originalStillExists && it.modifiedMs <= cutoff }
     }
 
     /**

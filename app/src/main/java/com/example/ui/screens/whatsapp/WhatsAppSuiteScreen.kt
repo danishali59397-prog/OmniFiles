@@ -45,11 +45,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.whatsapp.BackedUpMediaItem
+import com.example.data.whatsapp.MediaMatchCandidate
 import com.example.data.whatsapp.WaMediaType
 import com.example.data.whatsapp.WhatsAppConstants
 import com.example.data.whatsapp.WhatsAppIntentHelper
+import com.example.data.whatsapp.WhatsAppMediaMatcher
 import com.example.data.whatsapp.WhatsAppMessageRecord
 import com.example.data.whatsapp.WhatsAppStatusItem
+import com.example.data.whatsapp.WhatsAppTimeFormatter
 import com.example.ui.theme.*
 import com.example.utils.FormatUtils
 
@@ -275,6 +278,7 @@ fun WhatsAppSuiteScreen(
 
                 WaSuiteTab.MESSAGES -> MessagesReaderTab(
                     messages = state.messages,
+                    mediaItems = state.backedUpItems,
                     query = state.messageQuery,
                     hasNotificationAccess = state.hasNotificationAccess,
                     onQueryChange = { suiteVm.setMessageQuery(it) },
@@ -292,6 +296,21 @@ fun WhatsAppSuiteScreen(
                             targetWhatsApp = targetWa
                         )
                     },
+                    onPreviewMedia = { previewBackup = it },
+                    onRestoreMedia = { suiteVm.restoreBackup(it) },
+                    onShareMedia = { item ->
+                        val mime = when (item.mediaType) {
+                            WaMediaType.PHOTO -> "image/*"
+                            WaMediaType.VIDEO -> "video/*"
+                            WaMediaType.VOICE -> "audio/*"
+                        }
+                        WhatsAppIntentHelper.shareOrRepost(
+                            context = context,
+                            file = item.file,
+                            mimeType = mime,
+                            targetWhatsApp = false
+                        )
+                    },
                     onDeleteGroup = { suiteVm.deleteMessageGroup(it) },
                     onClearAll = { confirmClearMessages = true }
                 )
@@ -300,6 +319,9 @@ fun WhatsAppSuiteScreen(
                     autoBackupEnabled = state.autoBackupEnabled,
                     capMb = state.backupCapMb,
                     includeSent = state.backupIncludeSent,
+                    photosEnabled = state.backupPhotosEnabled,
+                    voiceEnabled = state.backupVoiceEnabled,
+                    videosEnabled = state.backupVideosEnabled,
                     usedBytes = state.backupUsedBytes,
                     isScanning = state.isScanningBackup,
                     items = state.backedUpItems,
@@ -308,6 +330,7 @@ fun WhatsAppSuiteScreen(
                     onToggleAutoBackup = { suiteVm.setAutoBackupEnabled(it) },
                     onCapSelected = { suiteVm.setBackupCapMb(it) },
                     onToggleIncludeSent = { suiteVm.setIncludeSent(it) },
+                    onToggleBackupType = { type, enabled -> suiteVm.setBackupTypeEnabled(type, enabled) },
                     onScanNow = { suiteVm.scanMediaBackupNow(silent = false) },
                     onClearAll = { confirmClearBackups = true },
                     onSelect = { previewBackup = it },
@@ -381,10 +404,12 @@ fun WhatsAppSuiteScreen(
                     targetWhatsApp = false
                 )
             },
-            onDelete = {
-                suiteVm.deleteBackup(item)
-                previewBackup = null
-            },
+            onDelete = if (!item.isLiveReference) {
+                {
+                    suiteVm.deleteBackup(item)
+                    previewBackup = null
+                }
+            } else null,
             onDismiss = { previewBackup = null }
         )
     }
@@ -407,13 +432,13 @@ fun WhatsAppSuiteScreen(
     if (confirmClearBackups) {
         AlertDialog(
             onDismissRequest = { confirmClearBackups = false },
-            title = { Text("Clear recovered backups?") },
-            text = { Text("Delete all backed-up photos, videos, and voice notes from OmniFiles private backup storage?") },
+            title = { Text("Clear backup cache?") },
+            text = { Text("Delete all cached copies inside OmniFiles private storage to free space? Your original files in WhatsApp folders will NOT be deleted.") },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = CoralRed),
                     onClick = { confirmClearBackups = false; suiteVm.clearAllBackups() }
-                ) { Text("Delete All") }
+                ) { Text("Clear Cache") }
             },
             dismissButton = { TextButton(onClick = { confirmClearBackups = false }) { Text("Cancel") } }
         )
@@ -640,17 +665,25 @@ private fun StatusSaverTab(
 @Composable
 private fun MessagesReaderTab(
     messages: List<WhatsAppMessageRecord>,
+    mediaItems: List<BackedUpMediaItem>,
     query: String,
     hasNotificationAccess: Boolean,
     onQueryChange: (String) -> Unit,
     onEnableAccess: () -> Unit,
     onCopy: (String) -> Unit,
     onShare: (String, Boolean) -> Unit,
+    onPreviewMedia: (BackedUpMediaItem) -> Unit,
+    onRestoreMedia: (BackedUpMediaItem) -> Unit,
+    onShareMedia: (BackedUpMediaItem) -> Unit,
     onDeleteGroup: (String) -> Unit,
     onClearAll: () -> Unit
 ) {
     val grouped = remember(messages) {
         messages.groupBy { it.groupKey }.entries.sortedByDescending { e -> e.value.maxOf { it.timestampMs } }
+    }
+    val mediaByPath = remember(mediaItems) { mediaItems.associateBy { it.file.absolutePath } }
+    val matchCandidates = remember(mediaItems) {
+        mediaItems.map { MediaMatchCandidate(it.file.absolutePath, it.mediaType, it.lastModifiedMs) }
     }
     var expandedGroups by remember { mutableStateOf(setOf<String>()) }
 
@@ -740,9 +773,11 @@ private fun MessagesReaderTab(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(groupKey, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    "${groupMsgs.size} msg · ${latest.sourceLabel} · ${FormatUtils.formatShortDate(latest.timestampMs)}",
+                                    "${groupMsgs.size} msg • ${latest.sourceLabel} • ${WhatsAppTimeFormatter.formatHeaderTimestamp(latest.timestampMs)}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = TextMuted
+                                    color = TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             IconButton(onClick = { onDeleteGroup(groupKey) }) {
@@ -768,6 +803,12 @@ private fun MessagesReaderTab(
                             HorizontalDivider(color = OledOutlineVariant.copy(alpha = 0.6f))
                             Spacer(Modifier.height(6.dp))
                             groupMsgs.forEach { msg ->
+                                val mediaHint = remember(msg.text) { WhatsAppMediaMatcher.detectMediaHint(msg.text) }
+                                val matchedMedia = remember(msg.id, msg.timestampMs, msg.text, matchCandidates) {
+                                    if (mediaHint != null) {
+                                        WhatsAppMediaMatcher.findBestMatchId(msg, matchCandidates)?.let { mediaByPath[it] }
+                                    } else null
+                                }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -779,10 +820,67 @@ private fun MessagesReaderTab(
                                     if (msg.chatGroup.isNotBlank() && msg.sender != msg.chatGroup) {
                                         Text(msg.sender, style = MaterialTheme.typography.labelSmall, color = EmeraldMint)
                                     }
-                                    Text(msg.text, style = MaterialTheme.typography.bodyMedium)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (mediaHint != null) {
+                                            Icon(
+                                                imageVector = when (mediaHint) {
+                                                    WaMediaType.PHOTO -> Icons.Rounded.Image
+                                                    WaMediaType.VIDEO -> Icons.Rounded.Movie
+                                                    WaMediaType.VOICE -> Icons.Rounded.GraphicEq
+                                                },
+                                                contentDescription = mediaHint.label,
+                                                tint = if (matchedMedia != null) EmeraldMint else TextMuted,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Text(msg.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                    }
+                                    if (matchedMedia != null) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(end = 6.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(OledSurfaceContainer)
+                                                .border(1.dp, OledOutlineVariant, RoundedCornerShape(10.dp))
+                                                .clickable { onPreviewMedia(matchedMedia) }
+                                                .padding(start = 10.dp, end = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = matchedMedia.originalName,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (matchedMedia.isLiveReference) "Live • ${FormatUtils.formatSize(matchedMedia.sizeBytes)}"
+                                                    else "Recovered • ${FormatUtils.formatSize(matchedMedia.sizeBytes)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (matchedMedia.isLiveReference) CobaltBlue else EmeraldMint
+                                                )
+                                            }
+                                            IconButton(onClick = { onPreviewMedia(matchedMedia) }) {
+                                                Icon(
+                                                    imageVector = if (matchedMedia.mediaType == WaMediaType.PHOTO) Icons.Rounded.Visibility else Icons.Rounded.PlayArrow,
+                                                    contentDescription = if (matchedMedia.mediaType == WaMediaType.PHOTO) "Preview" else "Play",
+                                                    tint = EmeraldMint,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            IconButton(onClick = { onRestoreMedia(matchedMedia) }) {
+                                                Icon(Icons.Rounded.Download, contentDescription = "Restore", modifier = Modifier.size(18.dp))
+                                            }
+                                            IconButton(onClick = { onShareMedia(matchedMedia) }) {
+                                                Icon(Icons.Rounded.Share, contentDescription = "Share media", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
-                                            FormatUtils.formatShortDate(msg.timestampMs),
+                                            WhatsAppTimeFormatter.formatMessageTimestamp(msg.timestampMs),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextMuted,
                                             modifier = Modifier.weight(1f)
@@ -812,6 +910,9 @@ private fun RecoveredMediaTab(
     autoBackupEnabled: Boolean,
     capMb: Int,
     includeSent: Boolean,
+    photosEnabled: Boolean,
+    voiceEnabled: Boolean,
+    videosEnabled: Boolean,
     usedBytes: Long,
     isScanning: Boolean,
     items: List<BackedUpMediaItem>,
@@ -820,6 +921,7 @@ private fun RecoveredMediaTab(
     onToggleAutoBackup: (Boolean) -> Unit,
     onCapSelected: (Int) -> Unit,
     onToggleIncludeSent: (Boolean) -> Unit,
+    onToggleBackupType: (WaMediaType, Boolean) -> Unit,
     onScanNow: () -> Unit,
     onClearAll: () -> Unit,
     onSelect: (BackedUpMediaItem) -> Unit,
@@ -847,9 +949,9 @@ private fun RecoveredMediaTab(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Auto-Backup Incoming Media", style = MaterialTheme.typography.titleSmall)
+                        Text("Zero-Waste Auto-Backup", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "OFF by default to save storage",
+                            "Dedup + 7-day auto-prune · OFF by default",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextMuted
                         )
@@ -858,6 +960,24 @@ private fun RecoveredMediaTab(
                         checked = autoBackupEnabled,
                         onCheckedChange = onToggleAutoBackup,
                         modifier = Modifier.testTag("wa_autobackup_switch")
+                    )
+                }
+                Text("Backup Types", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = photosEnabled,
+                        onClick = { onToggleBackupType(WaMediaType.PHOTO, !photosEnabled) },
+                        label = { Text("Photos") }
+                    )
+                    FilterChip(
+                        selected = voiceEnabled,
+                        onClick = { onToggleBackupType(WaMediaType.VOICE, !voiceEnabled) },
+                        label = { Text("Voice Notes") }
+                    )
+                    FilterChip(
+                        selected = videosEnabled,
+                        onClick = { onToggleBackupType(WaMediaType.VIDEO, !videosEnabled) },
+                        label = { Text("Videos") }
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -876,9 +996,9 @@ private fun RecoveredMediaTab(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "${FormatUtils.formatSize(usedBytes)} / $capMb MB used (FIFO auto-clean)",
+                        "Used Space: ${WhatsAppTimeFormatter.formatMbCompact(usedBytes)} / $capMb MB",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
+                        color = if (progress > 0.85f) CoralRed else TextMuted,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = { onToggleIncludeSent(!includeSent) }) {
@@ -893,12 +1013,16 @@ private fun RecoveredMediaTab(
                     ) {
                         Text(if (isScanning) "Scanning…" else "Scan Now")
                     }
-                    if (items.isNotEmpty()) {
-                        OutlinedButton(onClick = onClearAll) { Text("Clear", color = CoralRed) }
+                    OutlinedButton(
+                        onClick = onClearAll,
+                        enabled = usedBytes > 0L,
+                        modifier = Modifier.testTag("wa_clear_cache_button")
+                    ) {
+                        Text("Clear Cache", color = if (usedBytes > 0L) CoralRed else TextMuted)
                     }
                 }
                 Text(
-                    "Media is backed up only if downloaded before deletion. WhatsApp View Once media cannot be captured without root.",
+                    "Recovers media downloaded to your device while Auto-Backup is ON. Media deleted before download or View Once files cannot be recovered without root.",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextMuted
                 )
@@ -925,7 +1049,7 @@ private fun RecoveredMediaTab(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (autoBackupEnabled) "No backed-up ${selectedType.label.lowercase()} yet."
+                        if (autoBackupEnabled) "No ${selectedType.label.lowercase()} found yet."
                         else "Turn on Auto-Backup above to protect newly downloaded media.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted,
@@ -966,17 +1090,30 @@ private fun RecoveredMediaTab(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(item.originalName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            "${FormatUtils.formatSize(item.sizeBytes)} · ${FormatUtils.formatShortDate(item.lastModifiedMs)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "${FormatUtils.formatSize(item.sizeBytes)} · ${WhatsAppTimeFormatter.formatHeaderTimestamp(item.lastModifiedMs)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Text(
+                                text = if (item.isLiveReference) "Live" else "Recovered",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (item.isLiveReference) CobaltBlue else EmeraldMint,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                     IconButton(onClick = { onRestore(item) }) {
                         Icon(Icons.Rounded.Download, contentDescription = "Restore", tint = EmeraldMint)
                     }
-                    IconButton(onClick = { onDelete(item) }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = CoralRed)
+                    if (!item.isLiveReference) {
+                        IconButton(onClick = { onDelete(item) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete cached copy", tint = CoralRed)
+                        }
                     }
                 }
             }
