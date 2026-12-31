@@ -134,6 +134,7 @@ class PdfStudioEngine {
         onProgress: (donePages: Int, totalPages: Int) -> Unit = { _, _ -> }
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
+            if (pdfPath.isBlank()) error("Select a PDF file first")
             val file = File(pdfPath)
             if (!file.exists()) error("PDF file not found")
             val outFile = File(outputPath)
@@ -241,7 +242,9 @@ class PdfStudioEngine {
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
+            if (pdfPath.isBlank()) error("Select a PDF file first")
             val file = File(pdfPath)
+            if (!file.exists()) error("PDF file not found")
             val outDir = File(outputDirPath).apply { mkdirs() }
             val baseName = file.nameWithoutExtension
             var exported = 0
