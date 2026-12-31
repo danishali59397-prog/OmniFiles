@@ -17,6 +17,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.engines.MediaCodecReport
+import com.example.ui.components.FilePickerRow
+import com.example.ui.components.PickedFileEntry
 import com.example.ui.state.OmniViewModel
 import com.example.ui.theme.*
 import kotlinx.coroutines.launch
@@ -31,7 +33,9 @@ fun MediaToolkitScreen(
     BackHandler(onBack = onBack)
     val scope = rememberCoroutineScope()
 
-    var pathInput by remember(filePath) { mutableStateOf(filePath) }
+    var selectedEntry by remember(filePath) {
+        mutableStateOf(filePath.takeIf { it.isNotBlank() }?.let { PickedFileEntry.fromPath(it) })
+    }
     var report by remember { mutableStateOf<MediaCodecReport?>(null) }
     var startMs by remember { mutableFloatStateOf(0f) }
     var endMs by remember { mutableFloatStateOf(10_000f) }
@@ -39,10 +43,16 @@ fun MediaToolkitScreen(
     var isWorking by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
 
-    fun inspectFile() {
-        val f = File(pathInput.trim())
+    DisposableEffect(Unit) {
+        onDispose {
+            selectedEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+        }
+    }
+
+    fun inspectFile(targetPath: String = selectedEntry?.path.orEmpty()) {
+        val f = File(targetPath.trim())
         if (!f.isFile) {
-            statusMsg = "Select a valid video or audio file path."
+            statusMsg = "Select a valid video or audio file first."
             return
         }
         isWorking = true
@@ -59,8 +69,16 @@ fun MediaToolkitScreen(
         }
     }
 
+    fun outputDirFor(src: File): File {
+        return if (selectedEntry?.isTempCache == true) {
+            File(vm.repo.internalRoot, "Download/OmniFiles_Media").apply { mkdirs() }
+        } else {
+            src.parentFile ?: File(vm.repo.internalRoot, "Download/OmniFiles_Media").apply { mkdirs() }
+        }
+    }
+
     LaunchedEffect(filePath) {
-        if (filePath.isNotBlank()) inspectFile()
+        if (filePath.isNotBlank()) inspectFile(filePath)
     }
 
     fun formatMs(ms: Long): String {
@@ -74,6 +92,7 @@ fun MediaToolkitScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(bottom = 24.dp)
     ) {
@@ -94,16 +113,34 @@ fun MediaToolkitScreen(
             modifier = Modifier.padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OutlinedTextField(
-                value = pathInput,
-                onValueChange = { pathInput = it },
-                label = { Text("Media file path (MP4 / M4A / AAC)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("media_toolkit_path")
+            FilePickerRow(
+                selectedFiles = listOfNotNull(selectedEntry),
+                mimeTypes = arrayOf("video/*", "audio/*"),
+                multiple = false,
+                buttonLabel = "Select Video or Audio",
+                buttonIcon = Icons.Rounded.VideoFile,
+                cacheSubDir = "media_picks",
+                manualPathLabel = "Media file path (MP4 / M4A / AAC)",
+                enabled = !isWorking,
+                testTagPrefix = "media_picker",
+                onFilesAdded = { added ->
+                    val next = added.firstOrNull() ?: return@FilePickerRow
+                    selectedEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+                    selectedEntry = next
+                    report = null
+                    inspectFile(next.path)
+                },
+                onFileRemoved = {
+                    selectedEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+                    selectedEntry = null
+                    report = null
+                    statusMsg = null
+                },
+                onError = { statusMsg = it }
             )
             Button(
                 onClick = { inspectFile() },
-                enabled = !isWorking,
+                enabled = !isWorking && selectedEntry != null,
                 modifier = Modifier.testTag("media_toolkit_inspect")
             ) {
                 Icon(Icons.Rounded.Analytics, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -157,9 +194,10 @@ fun MediaToolkitScreen(
                     )
                     Button(
                         onClick = {
-                            val src = File(pathInput.trim())
-                            val base = src.nameWithoutExtension
-                            val out = File(src.parentFile, "${base}_trim.mp4").absolutePath
+                            val current = selectedEntry ?: return@Button
+                            val src = File(current.path.trim())
+                            val base = current.displayName.substringBeforeLast('.').ifBlank { src.nameWithoutExtension }
+                            val out = File(outputDirFor(src), "${base}_trim.mp4").absolutePath
                             isWorking = true
                             scope.launch {
                                 vm.mediaToolkitEngine.trimLossless(src.absolutePath, out, startMs.toLong(), endMs.toLong())
@@ -201,8 +239,10 @@ fun MediaToolkitScreen(
                         )
                         OutlinedButton(
                             onClick = {
-                                val src = File(pathInput.trim())
-                                val out = File(src.parentFile, "${src.nameWithoutExtension}_frame_${frameMs.toLong()}ms.png").absolutePath
+                                val current = selectedEntry ?: return@OutlinedButton
+                                val src = File(current.path.trim())
+                                val base = current.displayName.substringBeforeLast('.').ifBlank { src.nameWithoutExtension }
+                                val out = File(outputDirFor(src), "${base}_frame_${frameMs.toLong()}ms.png").absolutePath
                                 isWorking = true
                                 scope.launch {
                                     vm.mediaToolkitEngine.grabFrameAsPng(src.absolutePath, frameMs.toLong(), out)

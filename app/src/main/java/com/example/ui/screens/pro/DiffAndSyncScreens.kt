@@ -31,6 +31,8 @@ import com.example.data.engines.FolderCompareReport
 import com.example.data.engines.FolderSyncEngine
 import com.example.data.engines.SyncStatus
 import com.example.data.engines.TextDiffEngine
+import com.example.ui.components.FilePickerRow
+import com.example.ui.components.PickedFileEntry
 import com.example.ui.state.OmniViewModel
 import com.example.ui.theme.*
 import com.example.utils.FormatUtils
@@ -50,18 +52,29 @@ fun DiffViewerScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    var leftInput by remember(leftPath) { mutableStateOf(leftPath) }
-    var rightInput by remember(rightPath) { mutableStateOf(rightPath) }
+    var leftEntry by remember(leftPath) {
+        mutableStateOf(leftPath.takeIf { it.isNotBlank() }?.let { PickedFileEntry.fromPath(it) })
+    }
+    var rightEntry by remember(rightPath) {
+        mutableStateOf(rightPath.takeIf { it.isNotBlank() }?.let { PickedFileEntry.fromPath(it) })
+    }
     var diff by remember { mutableStateOf<DiffResult?>(null) }
     var isComputing by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var changeCursor by remember { mutableIntStateOf(0) }
 
-    fun compute() {
-        val l = File(leftInput.trim())
-        val r = File(rightInput.trim())
+    DisposableEffect(Unit) {
+        onDispose {
+            leftEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+            rightEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+        }
+    }
+
+    fun compute(lPath: String = leftEntry?.path.orEmpty(), rPath: String = rightEntry?.path.orEmpty()) {
+        val l = File(lPath.trim())
+        val r = File(rPath.trim())
         if (!l.isFile || !r.isFile) {
-            errorMsg = "Enter two valid existing file paths."
+            errorMsg = "Select two valid files to compare."
             return
         }
         errorMsg = null
@@ -79,10 +92,10 @@ fun DiffViewerScreen(
     }
 
     LaunchedEffect(leftPath, rightPath) {
-        if (leftPath.isNotBlank() && rightPath.isNotBlank()) compute()
+        if (leftPath.isNotBlank() && rightPath.isNotBlank()) compute(leftPath, rightPath)
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -120,35 +133,61 @@ fun DiffViewerScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
-                value = leftInput,
-                onValueChange = { leftInput = it },
-                label = { Text("Original (Left) file path") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("diff_left_input")
+            FilePickerRow(
+                selectedFiles = listOfNotNull(leftEntry),
+                mimeTypes = arrayOf("*/*"),
+                multiple = false,
+                buttonLabel = "Select Original (Left) File",
+                buttonIcon = Icons.Rounded.Description,
+                cacheSubDir = "diff_picks",
+                manualPathLabel = "Original (Left) file path",
+                enabled = !isComputing,
+                testTagPrefix = "diff_left_picker",
+                onFilesAdded = { added ->
+                    val next = added.firstOrNull() ?: return@FilePickerRow
+                    leftEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+                    leftEntry = next
+                    errorMsg = null
+                },
+                onFileRemoved = {
+                    leftEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+                    leftEntry = null
+                    diff = null
+                },
+                onError = { errorMsg = it }
             )
-            OutlinedTextField(
-                value = rightInput,
-                onValueChange = { rightInput = it },
-                label = { Text("Modified (Right) file path") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("diff_right_input")
+            FilePickerRow(
+                selectedFiles = listOfNotNull(rightEntry),
+                mimeTypes = arrayOf("*/*"),
+                multiple = false,
+                buttonLabel = "Select Modified (Right) File",
+                buttonIcon = Icons.Rounded.Difference,
+                cacheSubDir = "diff_picks",
+                manualPathLabel = "Modified (Right) file path",
+                enabled = !isComputing,
+                testTagPrefix = "diff_right_picker",
+                onFilesAdded = { added ->
+                    val next = added.firstOrNull() ?: return@FilePickerRow
+                    rightEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+                    rightEntry = next
+                    errorMsg = null
+                },
+                onFileRemoved = {
+                    rightEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+                    rightEntry = null
+                    diff = null
+                },
+                onError = { errorMsg = it }
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = { compute() },
-                    enabled = !isComputing,
+                    enabled = !isComputing && leftEntry != null && rightEntry != null,
                     modifier = Modifier.testTag("diff_compare_button")
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (isComputing) "Comparing…" else "Compare")
-                }
-                if (leftInput.isBlank()) {
-                    val activeDir = vm.ui.value.activeTab?.path.orEmpty()
-                    TextButton(onClick = { leftInput = activeDir; rightInput = activeDir }) {
-                        Text("Use Current Folder")
-                    }
                 }
             }
             errorMsg?.let { Text(it, color = CoralRed, style = MaterialTheme.typography.bodySmall) }

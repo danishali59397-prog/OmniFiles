@@ -123,12 +123,13 @@ class ExifScrubberAndCompressor {
         format: TargetImageFormat,
         quality: Int,
         cap: ResolutionCap,
+        outputDir: File? = null,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
     ): Result<BatchCompressResult> = withContext(Dispatchers.IO) {
         runCatching {
             if (paths.isEmpty()) error("No images selected")
             val firstParent = File(paths.first()).parentFile ?: error("Invalid path")
-            val outDir = File(firstParent, "OmniFiles_Compressed").apply { mkdirs() }
+            val outDir = (outputDir ?: File(firstParent, "OmniFiles_Compressed")).apply { mkdirs() }
             var before = 0L
             var after = 0L
             var doneCount = 0

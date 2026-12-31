@@ -253,7 +253,7 @@ class FileRepository(
     suspend fun purgeExpiredTrash() = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val all = prefs.loadTrashItems()
-        val (expired, keep) = all.partition { it.expiresAt <= now }
+        val (expired, keep) = TrashExpiryHelper.partitionExpired(all, now)
         if (expired.isNotEmpty()) {
             expired.forEach { File(it.trashPath).deleteRecursively() }
             prefs.saveTrashItems(keep)

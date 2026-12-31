@@ -26,6 +26,8 @@ import com.example.data.engines.AutoPilotMove
 import com.example.data.engines.AutoPilotRule
 import com.example.data.engines.AutoPilotRulesEngine
 import com.example.data.engines.FileSplitterAndShredder
+import com.example.ui.components.FilePickerRow
+import com.example.ui.components.PickedFileEntry
 import com.example.ui.state.OmniViewModel
 import com.example.ui.theme.*
 import com.example.utils.FormatUtils
@@ -221,7 +223,9 @@ fun SplitterShredderScreen(
 
     var tabIndex by remember { mutableIntStateOf(0) }
     val firstInit = initialPaths.firstOrNull().orEmpty()
-    var targetPath by remember(firstInit) { mutableStateOf(firstInit) }
+    var selectedEntry by remember(firstInit) {
+        mutableStateOf(firstInit.takeIf { it.isNotBlank() }?.let { PickedFileEntry.fromPath(it) })
+    }
     var chunkMb by remember { mutableLongStateOf(100L) }
     var expectedSha by remember { mutableStateOf("") }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -229,10 +233,17 @@ fun SplitterShredderScreen(
     var statusMsg by remember { mutableStateOf<String?>(null) }
     var confirmShred by remember { mutableStateOf(false) }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            selectedEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .imePadding()
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
@@ -245,9 +256,9 @@ fun SplitterShredderScreen(
         }
 
         PrimaryTabRow(selectedTabIndex = tabIndex, containerColor = OledSurface) {
-            Tab(selected = tabIndex == 0, onClick = { tabIndex = 0 }, text = { Text("Split") })
-            Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("Rejoin") })
-            Tab(selected = tabIndex == 2, onClick = { tabIndex = 2 }, text = { Text("Shred") })
+            Tab(selected = tabIndex == 0, onClick = { tabIndex = 0; statusMsg = null }, text = { Text("Split") })
+            Tab(selected = tabIndex == 1, onClick = { tabIndex = 1; statusMsg = null }, text = { Text("Rejoin") })
+            Tab(selected = tabIndex == 2, onClick = { tabIndex = 2; statusMsg = null }, text = { Text("Shred") })
         }
 
         Column(
@@ -257,12 +268,28 @@ fun SplitterShredderScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OutlinedTextField(
-                value = targetPath,
-                onValueChange = { targetPath = it },
-                label = { Text(if (tabIndex == 1) "First part (.part001) path" else "Target file path") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("splitter_target_path")
+            FilePickerRow(
+                selectedFiles = listOfNotNull(selectedEntry),
+                mimeTypes = arrayOf("*/*"),
+                multiple = false,
+                buttonLabel = if (tabIndex == 1) "Select First Part (.part001)" else "Select Target File",
+                buttonIcon = Icons.Rounded.FileOpen,
+                cacheSubDir = "split_picks",
+                manualPathLabel = if (tabIndex == 1) "First part (.part001) path" else "Target file path",
+                enabled = !isWorking,
+                testTagPrefix = "splitter_picker",
+                onFilesAdded = { added ->
+                    val next = added.firstOrNull() ?: return@FilePickerRow
+                    selectedEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+                    selectedEntry = next
+                    statusMsg = null
+                },
+                onFileRemoved = {
+                    selectedEntry?.takeIf { it.isTempCache }?.let { runCatching { File(it.path).delete() } }
+                    selectedEntry = null
+                    statusMsg = null
+                },
+                onError = { statusMsg = it }
             )
 
             when (tabIndex) {
@@ -279,14 +306,20 @@ fun SplitterShredderScreen(
                     }
                     Button(
                         onClick = {
-                            val src = File(targetPath.trim())
-                            if (!src.isFile) { statusMsg = "Select a valid file."; return@Button }
+                            val current = selectedEntry
+                            val src = current?.let { File(it.path.trim()) }
+                            if (src == null || !src.isFile) { statusMsg = "Select a valid file first."; return@Button }
+                            val outDir = if (current.isTempCache) {
+                                File(vm.repo.internalRoot, "Download/OmniFiles_Splits").apply { mkdirs() }
+                            } else {
+                                src.parentFile ?: File(vm.repo.internalRoot, "Download/OmniFiles_Splits").apply { mkdirs() }
+                            }
                             isWorking = true
                             progress = 0f
                             scope.launch {
                                 val res = withContext(Dispatchers.IO) {
                                     runCatching {
-                                        FileSplitterAndShredder.splitFile(src, chunkMb * 1024L * 1024L) { done, total ->
+                                        FileSplitterAndShredder.splitFile(src, chunkMb * 1024L * 1024L, outputDir = outDir) { done, total ->
                                             progress = done.toFloat() / total
                                         }
                                     }
@@ -317,8 +350,8 @@ fun SplitterShredderScreen(
                     )
                     Button(
                         onClick = {
-                            val first = File(targetPath.trim())
-                            if (!first.isFile) { statusMsg = "Select a valid .part001 file."; return@Button }
+                            val first = selectedEntry?.let { File(it.path.trim()) }
+                            if (first == null || !first.isFile) { statusMsg = "Select a valid .part001 file."; return@Button }
                             isWorking = true
                             progress = 0f
                             scope.launch {
@@ -360,10 +393,17 @@ fun SplitterShredderScreen(
                             )
                         }
                     }
+                    if (selectedEntry?.isTempCache == true) {
+                        Text(
+                            "Tip: Android's file picker returns a read-only copy. Open from Explorer or use manual path entry to shred the original file in place.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SolarAmber
+                        )
+                    }
                     Button(
                         onClick = {
-                            val f = File(targetPath.trim())
-                            if (!f.isFile) { statusMsg = "Select a valid file to shred."; return@Button }
+                            val f = selectedEntry?.let { File(it.path.trim()) }
+                            if (f == null || !f.isFile) { statusMsg = "Select a valid file to shred."; return@Button }
                             confirmShred = true
                         },
                         enabled = !isWorking,
@@ -390,36 +430,42 @@ fun SplitterShredderScreen(
     }
 
     if (confirmShred) {
-        val f = File(targetPath.trim())
-        AlertDialog(
-            onDismissRequest = { confirmShred = false },
-            icon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = CoralRed) },
-            title = { Text("IRREVERSIBLE SHRED") },
-            text = {
-                Text(
-                    "Permanently overwrite and destroy '${f.name}' (${FormatUtils.formatSize(f.length())})? This bypasses Trash and cannot be undone.",
-                    fontWeight = FontWeight.Medium
-                )
-            },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed),
-                    onClick = {
-                        confirmShred = false
-                        isWorking = true
-                        progress = 0f
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                FileSplitterAndShredder.shredFile(f) { progress = it }
+        val current = selectedEntry
+        val f = current?.let { File(it.path.trim()) }
+        if (f != null && f.exists()) {
+            AlertDialog(
+                onDismissRequest = { confirmShred = false },
+                icon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = CoralRed) },
+                title = { Text("IRREVERSIBLE SHRED") },
+                text = {
+                    Text(
+                        "Permanently overwrite and destroy '${current.displayName}' (${FormatUtils.formatSize(f.length())})? This bypasses Trash and cannot be undone.",
+                        fontWeight = FontWeight.Medium
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = CoralRed),
+                        onClick = {
+                            confirmShred = false
+                            isWorking = true
+                            progress = 0f
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    FileSplitterAndShredder.shredFile(f) { progress = it }
+                                }
+                                isWorking = false
+                                statusMsg = if (ok) "Shredded & destroyed '${current.displayName}'." else "Shred failed."
+                                if (ok) selectedEntry = null
+                                vm.loadActiveTab()
                             }
-                            isWorking = false
-                            statusMsg = if (ok) "Shredded & destroyed '${f.name}'." else "Shred failed."
-                            vm.loadActiveTab()
                         }
-                    }
-                ) { Text("Destroy Forever") }
-            },
-            dismissButton = { TextButton(onClick = { confirmShred = false }) { Text("Cancel") } }
-        )
+                    ) { Text("Destroy Forever") }
+                },
+                dismissButton = { TextButton(onClick = { confirmShred = false }) { Text("Cancel") } }
+            )
+        } else {
+            confirmShred = false
+        }
     }
 }

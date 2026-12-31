@@ -127,6 +127,7 @@ fun WhatsAppSuiteScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(pad)
+                .imePadding()
                 .background(MaterialTheme.colorScheme.background)
         ) {
             // Top Header with Direct WhatsApp / WA Business Quick Jump

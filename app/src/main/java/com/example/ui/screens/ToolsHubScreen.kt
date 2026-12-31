@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -7,10 +10,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -25,11 +30,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.example.data.model.AppDestination
 import com.example.data.model.FileCategory
 import com.example.data.model.FileItem
@@ -635,7 +640,11 @@ private fun OmniDropPane(
     dropState: com.example.data.transfer.OmniDropState,
     vm: OmniViewModel
 ) {
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val copyToClipboard: (String) -> Unit = { text ->
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("OmniDrop", text))
+    }
     var pinInput by remember { mutableStateOf(state.omniDropPin) }
     val qrBitmap: Bitmap? = remember(dropState.url) {
         if (dropState.isRunning && dropState.url.isNotEmpty()) OmniDropServer.generateQrBitmap(dropState.url, 420)
@@ -704,7 +713,7 @@ private fun OmniDropPane(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedButton(onClick = {
-                        clipboard.setText(AnnotatedString(dropState.url))
+                        copyToClipboard(dropState.url)
                         vm.toast("URL copied")
                     }) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -748,7 +757,7 @@ private fun OmniDropPane(
                         }) { Text("Push Text") }
                         if (dropState.clipboardText.isNotEmpty()) {
                             OutlinedButton(onClick = {
-                                clipboard.setText(AnnotatedString(dropState.clipboardText))
+                                copyToClipboard(dropState.clipboardText)
                                 vm.toast("Copied LAN clipboard")
                             }) { Text("Copy Latest") }
                         }
@@ -761,6 +770,7 @@ private fun OmniDropPane(
 
 @Composable
 private fun AppsHubPane(state: OmniUiState, vm: OmniViewModel) {
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var sortBySize by remember { mutableStateOf(true) }
 
@@ -806,8 +816,18 @@ private fun AppsHubPane(state: OmniUiState, vm: OmniViewModel) {
                             Text("${app.packageName} · v${app.versionName} · ${FormatUtils.formatSize(app.totalSize)}", style = MaterialTheme.typography.labelSmall, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         TextButton(onClick = { vm.backupApps(listOf(app)) }) { Text("Backup APK") }
+                        TextButton(onClick = {
+                            scope.launch {
+                                vm.apkManager.shareAppApk(app).onFailure {
+                                    vm.toast("Share failed: ${it.message ?: "error"}")
+                                }
+                            }
+                        }) { Text("Share APK") }
                         TextButton(onClick = { vm.apkManager.launchApp(app.packageName) }) { Text("Open") }
                         TextButton(onClick = { vm.apkManager.openAppInfo(app.packageName) }) { Text("Info") }
                         if (!app.isSystemApp) {

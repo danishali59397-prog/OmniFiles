@@ -267,13 +267,23 @@ class ApkManager(private val context: Context) {
         runCatching {
             val backupDir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "OmniFiles_Backups"
+                "OmniFiles APKs"
             ).apply { mkdirs() }
+            val buf = ByteArray(64 * 1024)
             apps.forEach { app ->
                 val safeName = FormatUtils.sanitizeFileName("${app.appName}_v${app.versionName}")
                 if (app.splitPaths.isEmpty()) {
                     val dst = File(backupDir, "$safeName.apk")
-                    File(app.apkPath).copyTo(dst, overwrite = true)
+                    FileInputStream(File(app.apkPath)).use { input ->
+                        FileOutputStream(dst).use { out ->
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                out.write(buf, 0, read)
+                            }
+                            out.flush()
+                        }
+                    }
                 } else {
                     val dst = File(backupDir, "$safeName.apks")
                     val zip = ZipFile(dst)
@@ -285,6 +295,52 @@ class ApkManager(private val context: Context) {
                 }
             }
             backupDir.absolutePath
+        }
+    }
+
+    suspend fun shareAppApk(app: InstalledAppInfo): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cacheDir = File(context.cacheDir, "shared_apks").apply { mkdirs() }
+            val safeName = FormatUtils.sanitizeFileName("${app.appName}_v${app.versionName}")
+            val outFile = if (app.splitPaths.isEmpty()) {
+                val dst = File(cacheDir, "$safeName.apk")
+                val buf = ByteArray(64 * 1024)
+                FileInputStream(File(app.apkPath)).use { input ->
+                    FileOutputStream(dst).use { out ->
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            out.write(buf, 0, read)
+                        }
+                        out.flush()
+                    }
+                }
+                dst
+            } else {
+                val dst = File(cacheDir, "$safeName.apks")
+                dst.delete()
+                val zip = ZipFile(dst)
+                zip.addFile(File(app.apkPath))
+                app.splitPaths.forEach { split ->
+                    val sf = File(split)
+                    if (sf.exists()) zip.addFile(sf)
+                }
+                dst
+            }
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                outFile
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = if (app.splitPaths.isEmpty()) "application/vnd.android.package-archive" else "application/octet-stream"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Share ${app.appName} APK").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
         }
     }
 
