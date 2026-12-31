@@ -28,6 +28,7 @@ import com.example.ui.screens.ToolsHubScreen
 import com.example.ui.screens.VaultScreen
 import com.example.ui.screens.pro.*
 import com.example.ui.screens.viewers.*
+import com.example.ui.screens.whatsapp.WhatsAppSuiteScreen
 import com.example.ui.state.OmniViewModel
 import com.example.ui.theme.OmniFilesTheme
 import com.example.utils.ShortcutUtils
@@ -211,6 +212,9 @@ private fun OmniFilesRoot(vm: OmniViewModel) {
                 is AppDestination.SocialCleaner -> SocialCleanerScreen(
                     state = state,
                     vm = vm,
+                    onBack = { vm.popBack() }
+                )
+                is AppDestination.WhatsAppSuite -> WhatsAppSuiteScreen(
                     onBack = { vm.popBack() }
                 )
                 is AppDestination.CategoryBrowser -> CategoryBrowserScreen(

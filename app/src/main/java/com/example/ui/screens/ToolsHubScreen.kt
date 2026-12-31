@@ -130,6 +130,16 @@ fun ToolsHubScreen(
                     Text("Flagship Pro Studio", style = MaterialTheme.typography.titleSmall, color = EmeraldMint)
                 }
                 item {
+                    ToolCard(
+                        title = "WhatsApp Suite",
+                        subtitle = "Status Saver, Deleted Messages Reader & Media Backup (100% offline)",
+                        icon = Icons.Rounded.Forum,
+                        accent = EmeraldMint
+                    ) {
+                        vm.navigate(AppDestination.WhatsAppSuite)
+                    }
+                }
+                item {
                     ToolCard("Social Media Cleaner", "Clean WhatsApp & Telegram media safely via Recycle Bin", Icons.Rounded.CleaningServices, CatImage) {
                         vm.navigate(AppDestination.SocialCleaner)
                     }

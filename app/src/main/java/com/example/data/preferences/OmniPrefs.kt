@@ -368,4 +368,37 @@ class OmniPrefs(context: Context) {
             }
         }.getOrDefault(emptyList())
     }
+
+    // WhatsApp Suite preferences (100% local)
+    var waAutoBackupEnabled: Boolean
+        get() = prefs.getBoolean("wa_auto_backup_enabled", false)
+        set(value) = prefs.edit().putBoolean("wa_auto_backup_enabled", value).apply()
+
+    var waBackupCapMb: Int
+        get() = prefs.getInt("wa_backup_cap_mb", 250)
+        set(value) = prefs.edit().putInt("wa_backup_cap_mb", value).apply()
+
+    var waBackupIncludeSent: Boolean
+        get() = prefs.getBoolean("wa_backup_include_sent", false)
+        set(value) = prefs.edit().putBoolean("wa_backup_include_sent", value).apply()
+
+    fun loadWaStatusTreeUris(): List<String> {
+        val raw = prefs.getString("wa_status_tree_uris", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { arr.getString(it) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun addWaStatusTreeUri(uriString: String) {
+        val current = loadWaStatusTreeUris().toMutableSet()
+        current.add(uriString)
+        val arr = JSONArray()
+        current.forEach { arr.put(it) }
+        prefs.edit().putString("wa_status_tree_uris", arr.toString()).apply()
+    }
+
+    fun clearWaStatusTreeUris() {
+        prefs.edit().remove("wa_status_tree_uris").apply()
+    }
 }

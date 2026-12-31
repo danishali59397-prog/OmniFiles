@@ -294,6 +294,7 @@ sealed class AppDestination {
     data object Vault : AppDestination()
     data object Settings : AppDestination()
     data object SocialCleaner : AppDestination()
+    data object WhatsAppSuite : AppDestination()
     data class CategoryBrowser(val categoryKey: String, val title: String) : AppDestination()
     data class PdfViewer(val filePath: String, val displayName: String, val vaultId: String? = null) : AppDestination()
     data class CodeEditor(val filePath: String, val displayName: String, val archivePath: String? = null, val archiveEntry: String? = null, val vaultId: String? = null) : AppDestination()

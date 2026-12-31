@@ -17,6 +17,20 @@ class OmniFilesApp : Application() {
         installCrashCatcher()
         createNotificationChannels()
         purgeStaleVaultTempFiles()
+        startWhatsAppBackupWatcherIfEnabled()
+    }
+
+    val waBackupManager: com.example.data.whatsapp.WhatsAppMediaBackupManager by lazy {
+        com.example.data.whatsapp.WhatsAppMediaBackupManager(this, com.example.data.preferences.OmniPrefs(this))
+    }
+
+    private fun startWhatsAppBackupWatcherIfEnabled() {
+        runCatching {
+            val prefs = com.example.data.preferences.OmniPrefs(this)
+            if (prefs.waAutoBackupEnabled) {
+                waBackupManager.startWatching()
+            }
+        }
     }
 
     private fun purgeStaleVaultTempFiles() {
