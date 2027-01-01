@@ -24,7 +24,10 @@ import com.example.data.engines.SocialMediaCleanerEngine
 import com.example.data.engines.TreemapNode
 import com.example.data.files.ArchiveEngine
 import com.example.data.files.ArchiveHelper
+import com.example.data.files.CompressionPreset
+import com.example.data.files.ExplorerTabManager
 import com.example.data.files.FileRepository
+import com.example.data.files.PdfAndCompressHelper
 import com.example.data.files.SmartToolsEngine
 import com.example.data.files.ThumbnailLoader
 import com.example.data.navigation.BackAction
@@ -78,6 +81,7 @@ data class OmniUiState(
     // Appearance & prefs
     val accent: OmniAccent = OmniAccent.EMERALD,
     val pureOledBlack: Boolean = true,
+    val useLightMode: Boolean = false,
     val useDynamicColor: Boolean = false,
     val showHiddenFiles: Boolean = false,
     val useTrashOnDelete: Boolean = true,
@@ -108,6 +112,7 @@ data class OmniUiState(
     val tasks: List<FileOpTask> = emptyList(),
     val conflictPrompt: ConflictPrompt? = null,
     val snackbarMessage: String? = null,
+    val lastCreatedPdfPath: String? = null,
     val lastTrashBatch: List<TrashItem> = emptyList(),
     // Trash & Vault
     val trashItems: List<TrashItem> = emptyList(),
@@ -198,6 +203,7 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
             hasStoragePermission = checkStoragePermission(),
             accent = prefs.accent,
             pureOledBlack = prefs.pureOledBlack,
+            useLightMode = prefs.useLightMode,
             useDynamicColor = prefs.useDynamicColor,
             showHiddenFiles = prefs.showHiddenFiles,
             useTrashOnDelete = prefs.useTrashOnDelete,
@@ -373,31 +379,32 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
 
     fun popBack(): Boolean = handleBackPress(hasModalOpen = false)
 
-    // Tabs & Browsing
+    // Tabs & Browsing (Chrome-style, max 5 tabs)
     fun selectTab(index: Int) {
-        if (index !in _ui.value.tabs.indices) return
-        _ui.update { it.copy(activeTabIndex = index, selectedPaths = emptySet()) }
+        val nextIdx = ExplorerTabManager.selectTab(_ui.value.tabs, index, _ui.value.activeTabIndex)
+        if (nextIdx == _ui.value.activeTabIndex && index !in _ui.value.tabs.indices) return
+        _ui.update { it.copy(activeTabIndex = nextIdx, selectedPaths = emptySet()) }
         loadActiveTab()
     }
 
     fun addNewTab(path: String = repo.internalRoot) {
-        val title = File(path).name.ifBlank { "Internal" }
-        val tab = BrowserTab(id = UUID.randomUUID().toString(), title = title, path = path)
-        _ui.update {
-            val next = it.tabs + tab
-            prefs.saveTabs(next)
-            it.copy(tabs = next, activeTabIndex = next.lastIndex, selectedPaths = emptySet())
+        val current = _ui.value.tabs
+        if (!ExplorerTabManager.canAddTab(current)) {
+            toast("Maximum ${ExplorerTabManager.MAX_TABS} tabs open")
+            return
         }
+        val title = if (path == repo.internalRoot) "Internal" else File(path).name.ifBlank { "Internal" }
+        val nextState = ExplorerTabManager.addTab(current, path = path, title = title)
+        prefs.saveTabs(nextState.tabs)
+        _ui.update { it.copy(tabs = nextState.tabs, activeTabIndex = nextState.activeTabIndex, selectedPaths = emptySet()) }
         loadActiveTab()
     }
 
     fun closeTab(index: Int) {
-        val current = _ui.value.tabs
-        if (current.size <= 1) return
-        val next = current.filterIndexed { i, _ -> i != index }
-        val nextIdx = _ui.value.activeTabIndex.coerceAtMost(next.lastIndex)
-        prefs.saveTabs(next)
-        _ui.update { it.copy(tabs = next, activeTabIndex = nextIdx, selectedPaths = emptySet()) }
+        val nextState = ExplorerTabManager.closeTab(_ui.value.tabs, _ui.value.activeTabIndex, index)
+        if (nextState.tabs.size == _ui.value.tabs.size) return
+        prefs.saveTabs(nextState.tabs)
+        _ui.update { it.copy(tabs = nextState.tabs, activeTabIndex = nextState.activeTabIndex, selectedPaths = emptySet()) }
         loadActiveTab()
     }
 
@@ -563,6 +570,14 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(selectedPaths = it.currentItems.map { item -> item.path }.toSet()) }
     }
 
+    fun toggleSelectAll() {
+        _ui.update { state ->
+            val allPaths = state.currentItems.map { it.path }
+            val allSelected = allPaths.isNotEmpty() && allPaths.all { it in state.selectedPaths }
+            state.copy(selectedPaths = if (allSelected) emptySet() else allPaths.toSet())
+        }
+    }
+
     fun clearSelection() {
         _ui.update { it.copy(selectedPaths = emptySet(), lastSelectedAnchor = null) }
     }
@@ -719,6 +734,57 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
                     refreshVolumes()
                 }.onFailure { toast(it.message ?: "Delete failed") }
             }
+        }
+    }
+
+    fun bulkDeleteFiles(
+        items: List<FileItem>,
+        onResult: (com.example.data.files.FileRepository.BulkDeleteResult) -> Unit = {}
+    ) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val result = repo.deleteFilesSmart(items)
+            val deletedSet = result.deletedPaths.toSet()
+            _ui.update { state ->
+                state.copy(
+                    selectedPaths = state.selectedPaths - deletedSet,
+                    categoryItems = state.categoryItems.filterNot { it.path in deletedSet }
+                )
+            }
+            if (result.deletedPaths.isNotEmpty()) {
+                loadActiveTab()
+                refreshVolumes()
+                refreshHomeDashboard()
+            }
+            if (result.needsMediaStoreConsentUris.isEmpty()) {
+                val msg = when {
+                    result.deletedPaths.isNotEmpty() && result.failedPaths.isNotEmpty() ->
+                        "Deleted ${result.deletedPaths.size} file(s) (${result.failedPaths.size} failed)"
+                    result.deletedPaths.isNotEmpty() ->
+                        "Deleted ${result.deletedPaths.size} file(s)"
+                    else -> "Could not delete selected file(s)"
+                }
+                toast(msg)
+            }
+            onResult(result)
+        }
+    }
+
+    fun notifyMediaStoreDeleteCompleted(deletedPaths: List<String>, succeeded: Boolean) {
+        if (succeeded && deletedPaths.isNotEmpty()) {
+            val deletedSet = deletedPaths.toSet()
+            _ui.update { state ->
+                state.copy(
+                    selectedPaths = state.selectedPaths - deletedSet,
+                    categoryItems = state.categoryItems.filterNot { it.path in deletedSet }
+                )
+            }
+            loadActiveTab()
+            refreshVolumes()
+            refreshHomeDashboard()
+            toast("Deleted ${deletedPaths.size} file(s)")
+        } else if (!succeeded) {
+            toast("Delete cancelled")
         }
     }
 
@@ -1053,9 +1119,113 @@ class OmniViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(pureOledBlack = enabled) }
     }
 
+    fun setUseLightMode(enabled: Boolean) {
+        prefs.useLightMode = enabled
+        _ui.update { it.copy(useLightMode = enabled) }
+    }
+
     fun setDynamicColor(enabled: Boolean) {
         prefs.useDynamicColor = enabled
         _ui.update { it.copy(useDynamicColor = enabled) }
+    }
+
+    fun openCreatedPdf() {
+        val path = _ui.value.lastCreatedPdfPath ?: return
+        _ui.update { it.copy(lastCreatedPdfPath = null) }
+        navigate(AppDestination.PdfViewer(path, File(path).name))
+    }
+
+    fun createPhotosPdf(
+        imagePaths: List<String>,
+        rawFileName: String,
+        onComplete: (Result<File>) -> Unit = {}
+    ) {
+        if (imagePaths.isEmpty()) {
+            toast("Select at least 1 image")
+            return
+        }
+        viewModelScope.launch {
+            val outDir = File(repo.internalRoot, "Documents/OmniFiles_PDF").apply { mkdirs() }
+            val fileName = PdfAndCompressHelper.sanitizePdfFileName(rawFileName)
+            val target = File(outDir, fileName)
+            val res = pdfStudioEngine.imagesToPdf(
+                imagePaths = imagePaths,
+                outputPath = target.absolutePath,
+                fit = com.example.data.engines.PdfPageFit.A4,
+                filter = com.example.data.engines.ScanFilter.ORIGINAL
+            )
+            res.onSuccess { pdfFile ->
+                _ui.update {
+                    it.copy(
+                        lastCreatedPdfPath = pdfFile.absolutePath,
+                        snackbarMessage = "Saved ${pdfFile.name} to Documents/OmniFiles_PDF"
+                    )
+                }
+                refreshHomeDashboard()
+                loadActiveTab()
+            }.onFailure { err ->
+                toast("PDF failed: ${err.message ?: "error"}")
+            }
+            onComplete(res)
+        }
+    }
+
+    fun quickCompressImages(
+        imagePaths: List<String>,
+        preset: CompressionPreset,
+        replaceOriginal: Boolean = false,
+        onComplete: (Result<com.example.data.engines.BatchCompressResult>) -> Unit = {}
+    ) {
+        if (imagePaths.isEmpty()) {
+            toast("Select at least 1 image")
+            return
+        }
+        viewModelScope.launch {
+            val cap = when (preset) {
+                CompressionPreset.HIGH_QUALITY -> com.example.data.engines.ResolutionCap.P1080
+                CompressionPreset.BALANCED -> com.example.data.engines.ResolutionCap.P720
+                CompressionPreset.SMALL_SIZE -> com.example.data.engines.ResolutionCap.P720
+            }
+            val firstParent = File(imagePaths.first()).parentFile ?: File(repo.internalRoot, "Pictures")
+            val outDir = if (replaceOriginal) {
+                File(firstParent, ".omnifiles_cmp_tmp").apply { mkdirs() }
+            } else {
+                File(firstParent, "OmniFiles_Compressed").apply { mkdirs() }
+            }
+            val res = exifEngine.batchCompress(
+                paths = imagePaths,
+                format = com.example.data.engines.TargetImageFormat.JPEG,
+                quality = preset.quality,
+                cap = cap,
+                outputDir = outDir
+            )
+            res.onSuccess { r ->
+                if (replaceOriginal) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        imagePaths.forEach { p ->
+                            val src = File(p)
+                            val candidate = File(outDir, "${src.nameWithoutExtension}.jpg")
+                            if (candidate.exists() && candidate.length() > 0L) {
+                                val dest = if (src.extension.lowercase() in setOf("jpg", "jpeg")) src
+                                else File(src.parentFile, "${src.nameWithoutExtension}.jpg")
+                                if (candidate.copyTo(dest, overwrite = true).exists()) {
+                                    if (dest.absolutePath != src.absolutePath) src.delete()
+                                }
+                                candidate.delete()
+                            }
+                        }
+                        outDir.delete()
+                    }
+                }
+                toast("Compressed ${r.processedCount} photo(s) · saved ${com.example.utils.FormatUtils.formatSize(r.savedBytes)}")
+                refreshHomeDashboard()
+                loadActiveTab()
+            }.onFailure { err ->
+                if (replaceOriginal) outDir.deleteRecursively()
+                toast("Compression failed: ${err.message ?: "error"}")
+            }
+            onComplete(res)
+        }
     }
 
     fun setShowHidden(show: Boolean) {

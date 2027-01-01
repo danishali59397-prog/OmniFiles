@@ -2,57 +2,71 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Pure OLED Dark Surfaces
-val OledBlack = Color(0xFF000000)
-val OledSurface = Color(0xFF0B0E14)
-val OledSurfaceContainer = Color(0xFF121720)
-val OledSurfaceHigh = Color(0xFF1A212D)
-val OledSurfaceHighest = Color(0xFF232C3B)
-val OledOutline = Color(0xFF273142)
-val OledOutlineVariant = Color(0xFF1C2330)
+// Soft "Slate & Sage" Eye-Comfort Dark Surfaces (Zero pure #000000 / glare)
+val OledBlack = Color(0xFF111418)          // Main Charcoal Slate canvas
+val OledSurface = Color(0xFF191E24)        // Primary elevated card / row / sheet
+val OledSurfaceContainer = Color(0xFF191E24)
+val OledSurfaceHigh = Color(0xFF212830)    // Subtle active / header surface
+val OledSurfaceHighest = Color(0xFF27303A)
+val OledOutline = Color(0xFF2A323C)        // Gentle 1.dp hairline border
+val OledOutlineVariant = Color(0xFF2A323C)
 
-// Text Hierarchy
-val TextPrimary = Color(0xFFF1F5F9)
-val TextSecondary = Color(0xFF94A3B8)
-val TextMuted = Color(0xFF64748B)
+// Eye-Comfort Warm Light Mode Surfaces
+val LightCanvas = Color(0xFFF5F6F8)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceHigh = Color(0xFFEDF0F3)
+val LightSurfaceHighest = Color(0xFFE3E8EE)
+val LightOutline = Color(0xFFD8DEE6)
+val LightTextPrimary = Color(0xFF1F252D)
+val LightTextSecondary = Color(0xFF5A6676)
+val LightAccentTeal = Color(0xFF2E8B82)
+val LightAccentTealContainer = Color(0xFFD7ECEA)
+val LightCoralRed = Color(0xFFD15B66)
+val LightCoralRedContainer = Color(0xFFFCE7E9)
 
-// Primary Accent Palette Options
-val EmeraldMint = Color(0xFF00E5A3)
-val EmeraldMintContainer = Color(0xFF003B29)
-val CobaltBlue = Color(0xFF3B9EFF)
-val CobaltBlueContainer = Color(0xFF0D2D4F)
-val CyberViolet = Color(0xFFA78BFA)
-val CyberVioletContainer = Color(0xFF2A1D4D)
-val SolarAmber = Color(0xFFFFB020)
-val SolarAmberContainer = Color(0xFF3D2900)
-val CoralRed = Color(0xFFFF5C6C)
-val CoralRedContainer = Color(0xFF3F1117)
+// Text Hierarchy (Calm Off-White & Muted Slate)
+val TextPrimary = Color(0xFFE6EAF0)
+val TextSecondary = Color(0xFF94A0B0)
+val TextMuted = Color(0xFF7D8A9A)
 
-// Semantic File Category Colors
-val CatFolder = Color(0xFFFFB020)
-val CatVideo = Color(0xFFFF5C6C)
-val CatImage = Color(0xFF14B8A6)
-val CatAudio = Color(0xFFA78BFA)
-val CatDocument = Color(0xFF60A5FA)
-val CatPdf = Color(0xFFFB7185)
-val CatArchive = Color(0xFF06B6D4)
-val CatApk = Color(0xFF10B981)
-val CatCode = Color(0xFF38BDF8)
-val CatOther = Color(0xFF94A3B8)
+// Calm Primary Accent Palette Options (default: Muted Teal-Sage)
+val EmeraldMint = Color(0xFF4DB6AC)
+val EmeraldMintContainer = Color(0xFF1B3A38)
+val CobaltBlue = Color(0xFF6BA4E8)
+val CobaltBlueContainer = Color(0xFF1C2E42)
+val CyberViolet = Color(0xFF9E8CE0)
+val CyberVioletContainer = Color(0xFF292440)
+val SolarAmber = Color(0xFFE0A96D)
+val SolarAmberContainer = Color(0xFF362A1D)
+val CoralRed = Color(0xFFE06C75)
+val CoralRedContainer = Color(0xFF3B2225)
 
-// Syntax Highlighting Colors
-val SyntaxKeyword = Color(0xFFFF79C6)
-val SyntaxString = Color(0xFF00E5A3)
-val SyntaxNumber = Color(0xFFFFB86C)
-val SyntaxComment = Color(0xFF6272A4)
-val SyntaxTag = Color(0xFF3B9EFF)
-val SyntaxAttr = Color(0xFFA78BFA)
-val SyntaxKey = Color(0xFF7DD3FC)
+// Soft Pastel File Category Colors
+val CatFolder = Color(0xFF73A9AD)
+val CatVideo = Color(0xFF6BA4E8)
+val CatImage = Color(0xFF63B995)
+val CatAudio = Color(0xFFE0A96D)
+val CatDocument = Color(0xFF9E8CE0)
+val CatPdf = Color(0xFF9E8CE0)
+val CatArchive = Color(0xFFC98BB9)
+val CatApk = Color(0xFF5FB3B3)
+val CatDownload = Color(0xFF73A9AD)
+val CatCode = Color(0xFF6BA4E8)
+val CatOther = Color(0xFF94A0B0)
+
+// Calm Syntax Highlighting Colors
+val SyntaxKeyword = Color(0xFFC98BB9)
+val SyntaxString = Color(0xFF63B995)
+val SyntaxNumber = Color(0xFFE0A96D)
+val SyntaxComment = Color(0xFF7D8A9A)
+val SyntaxTag = Color(0xFF6BA4E8)
+val SyntaxAttr = Color(0xFF9E8CE0)
+val SyntaxKey = Color(0xFF5FB3B3)
 
 enum class OmniAccent(val label: String, val primary: Color, val container: Color) {
-    EMERALD("Emerald", EmeraldMint, EmeraldMintContainer),
-    COBALT("Ocean Blue", CobaltBlue, CobaltBlueContainer),
-    VIOLET("Violet", CyberViolet, CyberVioletContainer),
-    CORAL("Coral", CoralRed, CoralRedContainer),
-    AMBER("Amber", SolarAmber, SolarAmberContainer)
+    EMERALD("Sage Teal", EmeraldMint, EmeraldMintContainer),
+    COBALT("Soft Blue", CobaltBlue, CobaltBlueContainer),
+    VIOLET("Soft Violet", CyberViolet, CyberVioletContainer),
+    CORAL("Soft Coral", CoralRed, CoralRedContainer),
+    AMBER("Warm Amber", SolarAmber, SolarAmberContainer)
 }

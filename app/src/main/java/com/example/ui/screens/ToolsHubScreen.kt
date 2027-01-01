@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -111,130 +112,67 @@ fun ToolsHubScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
-                if (state.smartShortcuts.isNotEmpty()) {
-                    item {
-                        Text("Smart Source Hub", style = MaterialTheme.typography.titleSmall, color = TextSecondary)
-                        Spacer(Modifier.height(6.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(state.smartShortcuts.filter { it.exists }, key = { it.path }) { sc ->
-                                AssistChip(
-                                    onClick = {
-                                        vm.openDirectory(sc.path)
-                                        vm.navigate(AppDestination.Explorer)
-                                    },
-                                    label = { Text(sc.label) },
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.FolderSpecial, contentDescription = null, modifier = Modifier.size(16.dp), tint = EmeraldMint)
-                                    }
-                                )
-                            }
-                        }
-                    }
+                item {
+                    Text("Everyday Tools", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 }
                 item {
-                    Text("Flagship Pro Studio", style = MaterialTheme.typography.titleSmall, color = EmeraldMint)
-                }
-                item {
-                    ToolCard(
-                        title = "WhatsApp Suite",
-                        subtitle = "Status Saver, Deleted Messages Reader & Media Backup (100% offline)",
-                        icon = Icons.Rounded.Forum,
-                        accent = EmeraldMint
-                    ) {
+                    ToolCard("WhatsApp Suite", "Status Saver, Deleted Messages & Media Backup (offline)", Icons.Rounded.Forum, CatImage) {
                         vm.navigate(AppDestination.WhatsAppSuite)
                     }
                 }
                 item {
-                    ToolCard("Social Media Cleaner", "Clean WhatsApp & Telegram media safely via Recycle Bin", Icons.Rounded.CleaningServices, CatImage) {
+                    ToolCard("WhatsApp Cleaner", "Clean WhatsApp & Telegram media safely via Trash", Icons.Rounded.CleaningServices, CatDownload) {
                         vm.navigate(AppDestination.SocialCleaner)
                     }
                 }
                 item {
-                    ToolCard("PDF Studio (Offline)", "Merge, Split ranges, Images→PDF with Scan Filters, PDF→Images", Icons.Rounded.PictureAsPdf, CatPdf) {
+                    ToolCard("Photos to PDF & PDF Tools", "Create PDFs from photos, merge, split & convert", Icons.Rounded.PictureAsPdf, CatPdf) {
                         vm.navigate(AppDestination.PdfStudio())
                     }
                 }
                 item {
-                    ToolCard("EXIF Scrubber & Compressor", "Strip GPS/camera tags, batch resize & WebP/JPEG/PNG convert", Icons.Rounded.CleaningServices, EmeraldMint) {
+                    ToolCard("Compress Photos", "Shrink photos cleanly with simple quality presets", Icons.Rounded.PhotoSizeSelectLarge, CatImage) {
                         vm.navigate(AppDestination.ExifCompressor())
                     }
                 }
                 item {
-                    ToolCard("Text & Code Diff Viewer", "Color-coded line diff with Jump to Next Change", Icons.Rounded.Difference, CobaltBlue) {
-                        vm.navigate(AppDestination.DiffViewer())
-                    }
-                }
-                item {
-                    ToolCard("Folder Compare & Smart Sync", "Compare two folders with safe 1-way dry-run sync", Icons.Rounded.SyncAlt, CyberViolet) {
-                        vm.navigate(AppDestination.FolderSync())
-                    }
-                }
-                item {
-                    ToolCard("Media Trimmer & Inspector", "Lossless MP4/M4A trim, codec report, PNG frame grabber", Icons.Rounded.ContentCut, CoralRed) {
-                        vm.navigate(AppDestination.MediaToolkit())
-                    }
-                }
-                item {
-                    ToolCard("Smart Auto-Pilot Rules", "1-tap manual sorting rules with Dry-Run & Undo", Icons.Rounded.Bolt, SolarAmber) {
-                        vm.navigate(AppDestination.AutoPilot)
-                    }
-                }
-                item {
-                    ToolCard("Splitter & Secure Shredder", "64KB streaming split/rejoin + SHA-256 + zero-trace shred", Icons.AutoMirrored.Rounded.CallSplit, CoralRed) {
-                        vm.navigate(AppDestination.SplitterShredder())
-                    }
-                }
-                item {
-                    Text("Discovery & System Utilities", style = MaterialTheme.typography.titleSmall, color = TextSecondary)
-                }
-                item {
-                    ToolCard("Recent Timeline", "Files modified Today, Yesterday & This Week", Icons.Rounded.History, CobaltBlue) {
-                        activePane = ToolPane.RECENT
-                        vm.scanRecentTimeline()
-                    }
-                }
-                item {
-                    ToolCard("Ghost Junk Radar", "0-byte files, leftover .tmp/.bak/.crdownload & .nomedia", Icons.Rounded.Radar, SolarAmber) {
-                        activePane = ToolPane.GHOST_JUNK
-                        vm.scanGhostJunk()
-                    }
-                }
-                item {
-                    ToolCard("Storage Analyzer & Treemap", "Interactive Treemap, category breakdown, >50MB & stale APKs", Icons.Rounded.DonutLarge, CobaltBlue) {
+                    ToolCard("Storage Analyzer", "Category breakdown, large files (>50 MB) & stale APKs", Icons.Rounded.DonutLarge, CatVideo) {
                         activePane = ToolPane.ANALYZER
                         if (state.storageBreakdown.byCategory.isEmpty()) vm.runStorageAnalyzer()
-                        vm.scanTreemap(vm.repo.internalRoot)
                     }
                 }
                 item {
-                    ToolCard("SHA-256 Duplicate Finder", "3-stage byte/8KB/SHA-256 scanner with Smart Select", Icons.Rounded.FilterNone, EmeraldMint) {
+                    ToolCard("Duplicate Finder", "Find and safely remove identical duplicate files", Icons.Rounded.FilterNone, CatApk) {
                         activePane = ToolPane.DUPLICATES
                     }
                 }
                 item {
-                    ToolCard("Smart Downloads Organizer", "Auto-sort Downloads into clean subfolders with 1-tap Undo", Icons.Rounded.AutoAwesome, SolarAmber) {
+                    Text("Utilities", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                item {
+                    ToolCard("Installed Apps", "Backup & Share APKs for installed apps", Icons.Rounded.Apps, CatApk) {
+                        vm.loadInstalledApps(false)
+                        vm.navigate(AppDestination.InstalledApps)
+                    }
+                }
+                item {
+                    ToolCard("Wi-Fi PC Transfer", if (dropState.isRunning) "ON · ${dropState.url}" else "Transfer files over local Wi-Fi (OFF by default)", Icons.Rounded.WifiTethering, CatDocument) {
+                        activePane = ToolPane.OMNIDROP
+                    }
+                }
+                item {
+                    ToolCard("Downloads Organizer", "Sort Downloads into clean folders with 1-tap Undo", Icons.Rounded.AutoAwesome, CatAudio) {
                         activePane = ToolPane.ORGANIZER
                         vm.previewDownloadsOrganizer()
                     }
                 }
                 item {
-                    ToolCard("OmniDrop Wi-Fi v2", if (dropState.isRunning) "LIVE · ${dropState.url}" else "64KB streaming + QR + LAN Clipboard Sync", Icons.Rounded.WifiTethering, CyberViolet) {
-                        activePane = ToolPane.OMNIDROP
+                    ToolCard("Trash", "${state.trashItems.size} item(s) · 30-day restore window", Icons.Rounded.DeleteOutline, CoralRed) {
+                        vm.navigate(AppDestination.TrashBin)
                     }
                 }
                 item {
-                    ToolCard("Installed Apps Hub", "Search, sort, and batch backup APKs/split bundles", Icons.Rounded.Apps, CatApk) {
-                        activePane = ToolPane.APPS
-                        if (state.installedApps.isEmpty()) vm.loadInstalledApps()
-                    }
-                }
-                item {
-                    ToolCard("Recycle Bin (.OmniTrash)", "${state.trashItems.size} item(s) · 30-day auto-expiry", Icons.Rounded.DeleteSweep, CoralRed) {
-                        activePane = ToolPane.TRASH
-                    }
-                }
-                item {
-                    ToolCard("Private Vault (AES-256)", "Hardware-encrypted storage with Biometric/PIN lock", Icons.Rounded.EnhancedEncryption, EmeraldMint) {
+                    ToolCard("Private Vault", "AES-256 encrypted storage with PIN / Biometric lock", Icons.Rounded.Lock, CatDocument) {
                         vm.navigate(AppDestination.Vault)
                     }
                 }
@@ -263,29 +201,29 @@ private fun ToolCard(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(OledSurfaceContainer)
-            .border(1.dp, OledOutlineVariant, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(46.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(accent.copy(alpha = 0.14f)),
+                .background(accent.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(26.dp))
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(24.dp))
         }
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(2.dp))
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = TextMuted)
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -297,39 +235,12 @@ private fun StorageAnalyzerPane(state: OmniUiState, vm: OmniViewModel) {
         contentPadding = PaddingValues(bottom = 24.dp)
     ) {
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        vm.runStorageAnalyzer()
-                        vm.scanTreemap(state.treemapRootPath.ifBlank { vm.repo.internalRoot })
-                    },
-                    enabled = !bd.isScanning,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (bd.isScanning) "Scanning (${bd.scannedCount})…" else "Rescan Storage")
-                }
-                if (state.treemapRootPath.isNotBlank() && state.treemapRootPath != vm.repo.internalRoot) {
-                    OutlinedButton(onClick = { vm.scanTreemap(vm.repo.internalRoot) }) {
-                        Text("Root")
-                    }
-                }
-            }
-        }
-        if (state.treemapNodes.isNotEmpty()) {
-            item {
-                StorageTreemapCanvas(
-                    nodes = state.treemapNodes,
-                    onNodeTap = { node ->
-                        if (node.isDirectory) {
-                            vm.openDirectory(node.path)
-                            vm.scanTreemap(node.path)
-                        } else {
-                            val parent = java.io.File(node.path).parentFile?.absolutePath ?: vm.repo.internalRoot
-                            vm.openDirectory(parent)
-                            vm.navigate(AppDestination.Explorer)
-                        }
-                    }
-                )
+            Button(
+                onClick = { vm.runStorageAnalyzer() },
+                enabled = !bd.isScanning,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (bd.isScanning) "Scanning (${bd.scannedCount})…" else "Rescan Storage")
             }
         }
         if (bd.totalUsed > 0L) {
@@ -338,13 +249,14 @@ private fun StorageAnalyzerPane(state: OmniUiState, vm: OmniViewModel) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(OledSurfaceContainer)
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("Scanned: ${FormatUtils.formatSize(bd.totalUsed)}", style = MaterialTheme.typography.titleMedium)
                     val entries = bd.byCategory.entries.sortedByDescending { it.value }
-                    Canvas(modifier = Modifier.fillMaxWidth().height(18.dp).clip(RoundedCornerShape(9.dp))) {
+                    Canvas(modifier = Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(8.dp))) {
                         var x = 0f
                         entries.forEach { (cat, bytes) ->
                             val w = (bytes.toFloat() / bd.totalUsed) * size.width
@@ -365,7 +277,7 @@ private fun StorageAnalyzerPane(state: OmniUiState, vm: OmniViewModel) {
         }
         if (bd.largeFiles.isNotEmpty()) {
             item { Text("Largest Files (>50 MB)", style = MaterialTheme.typography.titleMedium) }
-            items(bd.largeFiles.take(15)) { file ->
+            itemsIndexed(bd.largeFiles.take(15), key = { idx, f -> "lg_${idx}_${f.path}" }) { _, file ->
                 SimpleCleanupRow(file.name, FormatUtils.formatSize(file.size), CoralRed) {
                     vm.deleteItems(listOf(file))
                 }
@@ -373,7 +285,7 @@ private fun StorageAnalyzerPane(state: OmniUiState, vm: OmniViewModel) {
         }
         if (bd.staleApks.isNotEmpty()) {
             item { Text("Stale APKs (>14 days)", style = MaterialTheme.typography.titleMedium) }
-            items(bd.staleApks) { apk ->
+            itemsIndexed(bd.staleApks, key = { idx, a -> "apk_${idx}_${a.path}" }) { _, apk ->
                 SimpleCleanupRow(apk.name, FormatUtils.formatSize(apk.size), SolarAmber) {
                     vm.deleteItems(listOf(apk))
                 }
@@ -855,19 +767,19 @@ private fun RecentTimelinePane(state: OmniUiState, vm: OmniViewModel) {
     ) {
         if (tl.today.isNotEmpty()) {
             item { Text("Today (${tl.today.size})", style = MaterialTheme.typography.titleSmall, color = EmeraldMint) }
-            items(tl.today, key = { "t_${it.path}" }) { f ->
+            itemsIndexed(tl.today, key = { idx, f -> "t_${idx}_${f.path}" }) { _, f ->
                 RecentItemRow(f) { vm.onItemClick(f) }
             }
         }
         if (tl.yesterday.isNotEmpty()) {
             item { Text("Yesterday (${tl.yesterday.size})", style = MaterialTheme.typography.titleSmall, color = CobaltBlue) }
-            items(tl.yesterday, key = { "y_${it.path}" }) { f ->
+            itemsIndexed(tl.yesterday, key = { idx, f -> "y_${idx}_${f.path}" }) { _, f ->
                 RecentItemRow(f) { vm.onItemClick(f) }
             }
         }
         if (tl.thisWeek.isNotEmpty()) {
             item { Text("This Week (${tl.thisWeek.size})", style = MaterialTheme.typography.titleSmall, color = TextSecondary) }
-            items(tl.thisWeek, key = { "w_${it.path}" }) { f ->
+            itemsIndexed(tl.thisWeek, key = { idx, f -> "w_${idx}_${f.path}" }) { _, f ->
                 RecentItemRow(f) { vm.onItemClick(f) }
             }
         }

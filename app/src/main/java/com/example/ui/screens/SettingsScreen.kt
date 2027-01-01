@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.model.ListDensity
@@ -58,41 +59,51 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsCard("Appearance & Theme") {
-                Text("Surface Style", style = MaterialTheme.typography.labelLarge)
+            SettingsCard("Appearance & Eye Comfort") {
+                Text("Theme Mode", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        selected = state.pureOledBlack,
-                        onClick = { vm.setPureOledBlack(true) },
-                        label = { Text("Pure OLED Black") }
+                        selected = !state.useLightMode,
+                        onClick = { vm.setUseLightMode(false) },
+                        leadingIcon = { Icon(Icons.Rounded.DarkMode, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Slate & Sage Dark") },
+                        modifier = Modifier.testTag("theme_dark_chip")
                     )
                     FilterChip(
-                        selected = !state.pureOledBlack,
-                        onClick = { vm.setPureOledBlack(false) },
-                        label = { Text("Midnight Slate") }
+                        selected = state.useLightMode,
+                        onClick = { vm.setUseLightMode(true) },
+                        leadingIcon = { Icon(Icons.Rounded.LightMode, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Warm Light") },
+                        modifier = Modifier.testTag("theme_light_chip")
                     )
                 }
                 SettingSwitch("Dynamic Wallpaper Colors (Android 12+)", state.useDynamicColor) { vm.setDynamicColor(it) }
-                Text("Accent Color", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OmniAccent.entries.forEach { preset ->
-                        val selected = state.accent == preset && !state.useDynamicColor
-                        Row(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) preset.container else OledSurfaceHigh)
-                                .border(1.dp, if (selected) preset.primary else OledOutlineVariant, RoundedCornerShape(12.dp))
-                                .clickable { vm.setDynamicColor(false); vm.setAccent(preset) }
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(14.dp).clip(CircleShape).background(preset.primary))
-                            Spacer(Modifier.width(6.dp))
-                            Text(preset.label, style = MaterialTheme.typography.labelLarge)
+                if (!state.useLightMode) {
+                    Text("Accent Color", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OmniAccent.entries.forEach { preset ->
+                            val selected = state.accent == preset && !state.useDynamicColor
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) preset.container else MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(
+                                        1.dp,
+                                        if (selected) preset.primary else MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { vm.setDynamicColor(false); vm.setAccent(preset) }
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(14.dp).clip(CircleShape).background(preset.primary))
+                                Spacer(Modifier.width(6.dp))
+                                Text(preset.label, style = MaterialTheme.typography.labelLarge)
+                            }
                         }
                     }
                 }
@@ -111,7 +122,7 @@ fun SettingsScreen(
 
         item {
             SettingsCard("Explorer & Safety") {
-                SettingSwitch("Swipe rows to act (Shelf / Delete)", state.swipeActionsEnabled) { vm.setSwipeActionsEnabled(it) }
+                SettingSwitch("Swipe rows to delete", state.swipeActionsEnabled) { vm.setSwipeActionsEnabled(it) }
                 SettingSwitch("Show hidden files (dotfiles)", state.showHiddenFiles) { vm.setShowHidden(it) }
                 SettingSwitch("Move deletions to Recycle Bin (.OmniTrash)", state.useTrashOnDelete) { vm.setUseTrash(it) }
                 OutlinedButton(
@@ -120,10 +131,14 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.FolderSpecial, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Grant SAF Folder (Android/data, OBB, SD)")
+                    Text("Grant Folder Access (Android/data, SD)")
                 }
                 if (state.safGrants.isNotEmpty()) {
-                    Text("${state.safGrants.size} SAF folder grant(s) active", style = MaterialTheme.typography.labelSmall, color = EmeraldMint)
+                    Text(
+                        "${state.safGrants.size} folder grant(s) active",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
@@ -163,7 +178,6 @@ fun SettingsScreen(
                 if (state.updateInfo?.isNewer == true && !state.isDownloadingUpdate) {
                     Button(
                         onClick = { vm.downloadAndInstallUpdate() },
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldMint),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Download & Install v${state.updateInfo.versionName}")
@@ -192,8 +206,8 @@ private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> U
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(OledSurfaceContainer)
-            .border(1.dp, OledOutlineVariant, RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {

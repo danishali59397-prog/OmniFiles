@@ -1,5 +1,6 @@
 package com.example.ui.screens.viewers
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -7,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,9 +32,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import com.example.ui.state.OmniViewModel
-import com.example.ui.theme.OledBlack
-import com.example.ui.theme.OledSurface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,7 +53,7 @@ fun PdfViewerScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    var invertDark by remember { mutableStateOf(true) }
+    var invertDark by remember { mutableStateOf(false) }
     var scale by remember { mutableFloatStateOf(1f) }
     var pageCount by remember { mutableIntStateOf(0) }
     var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
@@ -86,7 +88,6 @@ fun PdfViewerScreen(
             runCatching { renderer?.close() }
             runCatching { pfd?.close() }
             secureTempFile?.let { tf ->
-                // Zero-wipe & remove immediately when closing vault PDF
                 runCatching {
                     val zeros = ByteArray(minOf(tf.length().toInt(), 64 * 1024))
                     FileOutputStream(tf).use { it.write(zeros) }
@@ -100,9 +101,9 @@ fun PdfViewerScreen(
         ColorFilter.colorMatrix(
             ColorMatrix(
                 floatArrayOf(
-                    -1f, 0f, 0f, 0f, 255f,
-                    0f, -1f, 0f, 0f, 255f,
-                    0f, 0f, -1f, 0f, 255f,
+                    -0.88f, 0f, 0f, 0f, 232f,
+                    0f, -0.88f, 0f, 0f, 235f,
+                    0f, 0f, -0.86f, 0f, 238f,
                     0f, 0f, 0f, 1f, 0f
                 )
             )
@@ -110,12 +111,26 @@ fun PdfViewerScreen(
     }
 
     val currentPage by remember { derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceAtLeast(1) } }
+    val sharePdf: () -> Unit = {
+        runCatching {
+            val file = secureTempFile ?: File(filePath)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share PDF"))
+        }.onFailure {
+            vm.toast("Unable to share PDF: ${it.message ?: "error"}")
+        }
+    }
 
-    Column(modifier = Modifier.fillMaxSize().background(OledBlack)) {
+    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(OledSurface)
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(horizontal = 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -125,15 +140,24 @@ fun PdfViewerScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (pageCount > 0) {
-                    Text("Page $currentPage of $pageCount · ${(scale * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        "$currentPage / $pageCount · ${(scale * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
             IconButton(onClick = { invertDark = !invertDark }) {
                 Icon(
                     imageVector = if (invertDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                    contentDescription = "Toggle OLED dark invert",
+                    contentDescription = "Toggle soft dark page invert",
                     tint = if (invertDark) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (vaultId == null) {
+                IconButton(onClick = sharePdf) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Share PDF")
+                }
             }
         }
 
@@ -159,14 +183,14 @@ fun PdfViewerScreen(
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(pageCount) { index ->
+                    items(count = pageCount, key = { idx -> "pdf_page_$idx" }) { index ->
                         var pageBitmap by remember(index) { mutableStateOf<Bitmap?>(null) }
                         LaunchedEffect(index) {
                             pageBitmap = withContext(Dispatchers.IO) {
                                 synchronized(activeRenderer) {
                                     activeRenderer.openPage(index).use { page ->
                                         val w = (page.width * 2).coerceAtMost(1440)
-                                        val h = (page.height * (w.toFloat() / page.width)).toInt()
+                                        val h = (page.height * (w.toFloat() / page.width)).toInt().coerceAtLeast(1)
                                         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                                         bmp.eraseColor(Color.WHITE)
                                         page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -178,8 +202,9 @@ fun PdfViewerScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth(scale.coerceAtLeast(1f))
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (invertDark) OledBlack else androidx.compose.ui.graphics.Color.White),
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                                .background(if (invertDark) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.White),
                             contentAlignment = Alignment.Center
                         ) {
                             val bmp = pageBitmap
@@ -192,8 +217,8 @@ fun PdfViewerScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             } else {
-                                Box(Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator()
+                                Box(Modifier.fillMaxWidth().height(340.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
@@ -202,7 +227,10 @@ fun PdfViewerScreen(
 
                 if (pageCount > 1) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().background(OledSurface).padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("$currentPage", style = MaterialTheme.typography.labelMedium)

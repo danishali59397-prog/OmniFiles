@@ -78,6 +78,10 @@ class OmniPrefs(context: Context) {
         get() = prefs.getBoolean("pure_oled", true)
         set(value) = prefs.edit().putBoolean("pure_oled", value).apply()
 
+    var useLightMode: Boolean
+        get() = prefs.getBoolean("use_light_mode", false)
+        set(value) = prefs.edit().putBoolean("use_light_mode", value).apply()
+
     var useDynamicColor: Boolean
         get() = prefs.getBoolean("dynamic_color", false)
         set(value) = prefs.edit().putBoolean("dynamic_color", value).apply()

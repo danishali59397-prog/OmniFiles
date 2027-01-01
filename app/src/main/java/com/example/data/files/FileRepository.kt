@@ -1,11 +1,14 @@
 package com.example.data.files
 
+import android.app.RecoverableSecurityException
+import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
+import android.provider.MediaStore
 import android.system.Os
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.model.ConflictAction
@@ -248,6 +251,101 @@ class FileRepository(
             }
             count
         }
+    }
+
+    data class BulkDeleteResult(
+        val deletedPaths: List<String>,
+        val failedPaths: List<String>,
+        val needsMediaStoreConsentUris: List<Uri>
+    )
+
+    /**
+     * Deletes files strictly on Dispatchers.IO using:
+     * 1) Direct `File.deleteRecursively()` (works when All-Files access is granted or for app-owned files),
+     * 2) `ContentResolver.delete()` via MediaStore URI lookup,
+     * 3) Collects Android 11+ URIs requiring `MediaStore.createDeleteRequest()` confirmation.
+     */
+    suspend fun deleteFilesSmart(items: List<FileItem>): BulkDeleteResult = withContext(Dispatchers.IO) {
+        val deleted = mutableListOf<String>()
+        val failed = mutableListOf<String>()
+        val consentUris = mutableListOf<Uri>()
+
+        for (item in items) {
+            val f = File(item.path)
+            if (!f.exists() && item.safUri == null) {
+                deleted.add(item.path)
+                continue
+            }
+
+            // 1. Direct File deletion
+            val directOk = runCatching { f.exists() && f.deleteRecursively() }.getOrDefault(false)
+            if (directOk || !f.exists()) {
+                deleted.add(item.path)
+                continue
+            }
+
+            // 2. Fallback to SAF URI or MediaStore ContentResolver delete
+            val uri = item.safUri ?: resolveMediaStoreUri(f)
+            if (uri == null) {
+                failed.add(item.path)
+                continue
+            }
+
+            var needsConsent = false
+            val crDeleted = runCatching {
+                context.contentResolver.delete(uri, null, null) > 0
+            }.getOrElse { err ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && err is RecoverableSecurityException) {
+                    needsConsent = true
+                } else if (err is SecurityException && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    needsConsent = true
+                }
+                false
+            }
+
+            if (crDeleted || !f.exists()) {
+                deleted.add(item.path)
+            } else if (needsConsent || Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                consentUris.add(uri)
+            } else {
+                failed.add(item.path)
+            }
+        }
+        BulkDeleteResult(deleted, failed, consentUris)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveMediaStoreUri(file: File): Uri? {
+        val path = file.absolutePath
+        val collections = buildList<Uri> {
+            val ext = file.extension.lowercase()
+            if (ext in setOf("jpg", "jpeg", "png", "webp", "gif", "heic")) {
+                add(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+            } else if (ext in setOf("mp4", "mkv", "mov", "avi", "webm", "3gp")) {
+                add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            } else if (ext in setOf("mp3", "m4a", "wav", "ogg", "opus", "aac", "flac")) {
+                add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+            }
+            add(MediaStore.Files.getContentUri("external"))
+        }
+        for (collection in collections) {
+            val uri = runCatching {
+                context.contentResolver.query(
+                    collection,
+                    arrayOf(MediaStore.MediaColumns._ID),
+                    "${MediaStore.MediaColumns.DATA} = ?",
+                    arrayOf(path),
+                    null
+                )?.use { c ->
+                    if (c.moveToFirst()) {
+                        val id = c.getLong(0)
+                        ContentUris.withAppendedId(collection, id)
+                    } else null
+                }
+            }.getOrNull()
+            if (uri != null) return uri
+        }
+        return null
     }
 
     suspend fun purgeExpiredTrash() = withContext(Dispatchers.IO) {

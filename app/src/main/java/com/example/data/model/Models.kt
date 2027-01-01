@@ -310,6 +310,8 @@ sealed class AppDestination {
     data class MediaToolkit(val filePath: String = "") : AppDestination()
     data class SplitterShredder(val initialPaths: List<String> = emptyList()) : AppDestination()
     data object AutoPilot : AppDestination()
+    data object InstalledApps : AppDestination()
+    data object TrashBin : AppDestination()
 }
 
 data class PendingClipboard(

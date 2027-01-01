@@ -46,7 +46,8 @@ class MainActivity : FragmentActivity() {
             OmniFilesTheme(
                 accent = state.accent,
                 useDynamicColor = state.useDynamicColor,
-                pureOledBlack = state.pureOledBlack
+                pureOledBlack = state.pureOledBlack,
+                useLightMode = state.useLightMode
             ) {
                 OmniFilesRoot(vm = vm)
             }
@@ -120,10 +121,17 @@ private fun OmniFilesRoot(vm: OmniViewModel) {
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage ?: return@LaunchedEffect
-        val actionLabel = if (state.lastTrashBatch.isNotEmpty() && msg.contains("Trash")) "Undo" else null
+        val actionLabel = when {
+            state.lastCreatedPdfPath != null && msg.contains("OmniFiles_PDF") -> "Open PDF"
+            state.lastTrashBatch.isNotEmpty() && msg.contains("Trash") -> "Undo"
+            else -> null
+        }
         val res = snackbarHostState.showSnackbar(msg, actionLabel = actionLabel, duration = SnackbarDuration.Short)
-        if (res == SnackbarResult.ActionPerformed && actionLabel == "Undo") {
-            vm.undoLastTrash()
+        if (res == SnackbarResult.ActionPerformed) {
+            when (actionLabel) {
+                "Open PDF" -> vm.openCreatedPdf()
+                "Undo" -> vm.undoLastTrash()
+            }
         }
         vm.clearSnackbar()
     }
@@ -300,6 +308,16 @@ private fun OmniFilesRoot(vm: OmniViewModel) {
                     onBack = { vm.popBack() }
                 )
                 is AppDestination.AutoPilot -> AutoPilotScreen(
+                    vm = vm,
+                    onBack = { vm.popBack() }
+                )
+                is AppDestination.InstalledApps -> com.example.ui.screens.InstalledAppsScreen(
+                    state = state,
+                    vm = vm,
+                    onBack = { vm.popBack() }
+                )
+                is AppDestination.TrashBin -> com.example.ui.screens.TrashBinScreen(
+                    state = state,
                     vm = vm,
                     onBack = { vm.popBack() }
                 )

@@ -1,38 +1,42 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.files.ThumbnailLoader
 import com.example.data.model.FileItem
-import com.example.ui.theme.CoralRed
-import com.example.ui.theme.EmeraldMint
-import com.example.ui.theme.OledOutlineVariant
-import com.example.ui.theme.OledSurfaceContainer
 import com.example.utils.FormatUtils
 
 /**
- * Airy, flagship file/folder row with rounded-square semantic icon, subtle divider,
- * optional Quick Peek thumbnail tap, compact density mode, and optional swipe-to-act.
+ * Calm Slate & Sage eye-comfort file/folder row with subtle press feedback (0.97f),
+ * clean 2-line hierarchy, optional multi-select checkbox, and swipe-to-delete only.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -49,35 +53,70 @@ fun FileListRow(
     swipeEnabled: Boolean = false,
     onSwipeAddToShelf: (() -> Unit)? = null,
     onSwipeDelete: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val rowContent: @Composable () -> Unit = {
-        val bg = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
-        else Color.Transparent
-        val badgeSize = if (isCompact) 36.dp else 44.dp
-        val vPad = if (isCompact) 6.dp else 10.dp
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.97f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "row_press_scale"
+    )
+    val accent = MaterialTheme.colorScheme.primary
+    val errorColor = MaterialTheme.colorScheme.error
 
-        Column(modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
+    val rowContent: @Composable () -> Unit = {
+        val bg = if (isSelected) accent.copy(alpha = 0.12f) else Color.Transparent
+        val borderColor = if (isSelected) accent.copy(alpha = 0.5f) else Color.Transparent
+        val badgeSize = if (isCompact) 38.dp else 44.dp
+        val vPad = if (isCompact) 7.dp else 10.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .padding(horizontal = if (isSelected) 6.dp else 0.dp, vertical = if (isSelected) 1.dp else 0.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(bg)
-                    .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                    .border(if (isSelected) 1.dp else 0.dp, borderColor, RoundedCornerShape(14.dp))
+                    .combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = ripple(),
+                        onClick = onClick,
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        }
+                    )
                     .padding(start = 12.dp, top = vPad, bottom = vPad, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = if (onBadgeClick != null && !item.isDirectory) {
-                        Modifier.clip(RoundedCornerShape(13.dp)).clickable { onBadgeClick() }
-                    } else Modifier
-                ) {
+                if (selectionMode) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                        tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+                Box {
                     FileIconBadge(item = item, thumbnailLoader = thumbnailLoader, size = badgeSize, isScrolling = isScrolling)
-                    if (isSelected) {
+                    if (isSelected && !selectionMode) {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = "Selected",
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = accent,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .offset(x = 4.dp, y = 4.dp)
@@ -91,22 +130,21 @@ fun FileListRow(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.name,
-                        style = if (isCompact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
+                        style = if (isCompact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
                         fontWeight = if (item.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (!isCompact) Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(2.dp))
                     val meta = buildString {
                         if (item.isDirectory) {
                             append(if (item.childCount >= 0) "${item.childCount} items" else "Folder")
                         } else {
                             append(FormatUtils.formatSize(item.size))
                         }
-                        append("  ·  ")
+                        append("  •  ")
                         append(FormatUtils.formatShortDate(item.lastModified))
-                        if (item.isSymlink) append("  ·  symlink")
                     }
                     Text(
                         text = meta,
@@ -126,39 +164,32 @@ fun FileListRow(
                 }
             }
             HorizontalDivider(
-                color = OledOutlineVariant.copy(alpha = 0.65f),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                 thickness = 0.6.dp,
-                modifier = Modifier.padding(start = if (isCompact) 58.dp else 70.dp, end = 12.dp)
+                modifier = Modifier.padding(start = if (isCompact) 60.dp else 70.dp, end = 12.dp)
             )
         }
     }
 
-    if (swipeEnabled && !item.isInsideArchive && (onSwipeAddToShelf != null || onSwipeDelete != null)) {
+    if (swipeEnabled && !item.isInsideArchive && onSwipeDelete != null) {
         val dismissState = rememberSwipeToDismissBoxState(
             confirmValueChange = { value ->
                 when (value) {
-                    SwipeToDismissBoxValue.StartToEnd -> {
-                        onSwipeAddToShelf?.invoke()
-                        false // Snap back gracefully
-                    }
                     SwipeToDismissBoxValue.EndToStart -> {
-                        onSwipeDelete?.invoke()
-                        false // Confirm via dialog / snap back safely
+                        onSwipeDelete()
+                        false
                     }
-                    SwipeToDismissBoxValue.Settled -> true
+                    else -> false
                 }
             }
         )
         SwipeToDismissBox(
             state = dismissState,
+            enableDismissFromStartToEnd = false,
             modifier = modifier,
             backgroundContent = {
                 val dir = dismissState.dismissDirection
-                val bgColor = when (dir) {
-                    SwipeToDismissBoxValue.StartToEnd -> EmeraldMint.copy(alpha = 0.18f)
-                    SwipeToDismissBoxValue.EndToStart -> CoralRed.copy(alpha = 0.18f)
-                    else -> Color.Transparent
-                }
+                val bgColor = if (dir == SwipeToDismissBoxValue.EndToStart) errorColor.copy(alpha = 0.14f) else Color.Transparent
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -166,16 +197,12 @@ fun FileListRow(
                         .background(bgColor)
                         .padding(horizontal = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = if (dir == SwipeToDismissBoxValue.StartToEnd) Arrangement.Start else Arrangement.End
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    if (dir == SwipeToDismissBoxValue.StartToEnd) {
-                        Icon(Icons.Rounded.Layers, contentDescription = "Add to Shelf", tint = EmeraldMint)
+                    if (dir == SwipeToDismissBoxValue.EndToStart) {
+                        Text("Delete", color = errorColor, style = MaterialTheme.typography.labelLarge)
                         Spacer(Modifier.width(8.dp))
-                        Text("Shelf", color = EmeraldMint, style = MaterialTheme.typography.labelLarge)
-                    } else if (dir == SwipeToDismissBoxValue.EndToStart) {
-                        Text("Delete", color = CoralRed, style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = CoralRed)
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = errorColor)
                     }
                 }
             },
@@ -196,36 +223,53 @@ fun FileGridCard(
     onLongClick: () -> Unit,
     isScrolling: Boolean = false,
     onBadgeClick: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-    else OledSurfaceContainer.copy(alpha = 0.8f)
-    val border = if (isSelected) MaterialTheme.colorScheme.primary else OledOutlineVariant
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.97f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "grid_press_scale"
+    )
+    val accent = MaterialTheme.colorScheme.primary
+    val bg = if (isSelected) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer
+    val border = if (isSelected) accent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(16.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(16.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = ripple(),
+                onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                }
+            )
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            modifier = if (onBadgeClick != null && !item.isDirectory) {
-                Modifier.clip(RoundedCornerShape(13.dp)).clickable { onBadgeClick() }
-            } else Modifier
-        ) {
+        Box {
             FileIconBadge(item = item, thumbnailLoader = thumbnailLoader, size = 56.dp, isScrolling = isScrolling)
-            if (isSelected) {
+            if (selectionMode || isSelected) {
                 Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.primary,
+                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                    tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(18.dp)
+                        .size(20.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.background)
                 )

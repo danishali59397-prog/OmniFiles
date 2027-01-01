@@ -80,8 +80,8 @@ fun FileIconBadge(
 
     val badgeModifier = modifier
         .size(size)
-        .clip(RoundedCornerShape(13.dp))
-        .background(color.copy(alpha = 0.16f))
+        .clip(RoundedCornerShape(14.dp))
+        .background(color.copy(alpha = 0.12f))
         .let { base -> if (onClick != null) base.clickable(onClick = onClick) else base }
 
     Box(
@@ -101,7 +101,7 @@ fun FileIconBadge(
                 imageVector = categoryIcon(item.category),
                 contentDescription = item.category.label,
                 tint = color,
-                modifier = Modifier.size(size * 0.54f)
+                modifier = Modifier.size(size * 0.52f)
             )
         }
     }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -188,135 +189,67 @@ fun BatchRenameDialog(
     onDismiss: () -> Unit,
     onApply: (List<RenamePreview>) -> Unit
 ) {
-    var rule by remember { mutableStateOf(BatchRenameRule()) }
-    val previews by remember(items, rule) {
-        derivedStateOf { BatchRenamerEngine.preview(items, rule) }
+    var baseName by remember { mutableStateOf("Trip") }
+    var startNumberText by remember { mutableStateOf("1") }
+    val startNumber = startNumberText.toIntOrNull()?.coerceAtLeast(0) ?: 1
+    val previews by remember(items, baseName, startNumber) {
+        derivedStateOf {
+            com.example.data.files.SimpleBatchRenamer.preview(items, baseName, startNumber)
+        }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Batch Rename (${items.size} items)") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = { Text("Rename ${items.size} items") },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    RenameMode.entries.forEach { m ->
-                        FilterChip(
-                            selected = rule.mode == m,
-                            onClick = { rule = rule.copy(mode = m) },
-                            label = { Text(m.label) }
-                        )
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = baseName,
+                        onValueChange = { baseName = it },
+                        label = { Text("Base name") },
+                        placeholder = { Text("Trip") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = startNumberText,
+                        onValueChange = { input ->
+                            startNumberText = input.filter { it.isDigit() }.take(5)
+                        },
+                        label = { Text("Start #") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.6f)
+                    )
                 }
-                when (rule.mode) {
-                    RenameMode.PREFIX_SUFFIX -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = rule.prefix,
-                                onValueChange = { rule = rule.copy(prefix = it) },
-                                label = { Text("Prefix") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = rule.suffix,
-                                onValueChange = { rule = rule.copy(suffix = it) },
-                                label = { Text("Suffix") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                    RenameMode.SEQUENTIAL -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = rule.seqBaseName,
-                                onValueChange = { rule = rule.copy(seqBaseName = it) },
-                                label = { Text("Base") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1.3f)
-                            )
-                            OutlinedTextField(
-                                value = rule.seqStart.toString(),
-                                onValueChange = { rule = rule.copy(seqStart = it.toIntOrNull() ?: 1) },
-                                label = { Text("Start") },
-                                singleLine = true,
-                                modifier = Modifier.weight(0.7f)
-                            )
-                        }
-                    }
-                    RenameMode.FIND_REPLACE -> {
-                        OutlinedTextField(
-                            value = rule.findText,
-                            onValueChange = { rule = rule.copy(findText = it) },
-                            label = { Text("Find") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = rule.replaceText,
-                            onValueChange = { rule = rule.copy(replaceText = it) },
-                            label = { Text("Replace with") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = rule.useRegex,
-                                onCheckedChange = { rule = rule.copy(useRegex = it) }
-                            )
-                            Text("Use Regular Expression", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    RenameMode.CASE -> {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            CaseMode.entries.forEach { c ->
-                                FilterChip(
-                                    selected = rule.caseMode == c,
-                                    onClick = { rule = rule.copy(caseMode = c) },
-                                    label = { Text(c.label) }
-                                )
-                            }
-                        }
-                    }
-                    RenameMode.EXTENSION -> {
-                        OutlinedTextField(
-                            value = rule.newExtension,
-                            onValueChange = { rule = rule.copy(newExtension = it) },
-                            label = { Text("New extension (e.g. jpg)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-                HorizontalDivider(color = OledOutlineVariant)
+                Text(
+                    "Original file extensions are preserved automatically.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text("Live Preview", style = MaterialTheme.typography.labelLarge)
                 LazyColumn(
-                    modifier = Modifier.weight(1f, fill = false).heightIn(max = 180.dp),
+                    modifier = Modifier.weight(1f, fill = false).heightIn(max = 200.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(previews) { p ->
+                    itemsIndexed(previews, key = { idx, p -> "${idx}_${p.original.path}" }) { _, p ->
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(OledSurfaceContainer)
-                                .padding(8.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
                         ) {
-                            Text(p.original.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                "→ ${p.newName}",
+                                "${p.original.name}  →  ${p.newName}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (p.hasConflict) CoralRed else EmeraldMint,
-                                maxLines = 1,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
